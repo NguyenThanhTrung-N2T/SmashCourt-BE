@@ -29,6 +29,10 @@ using SmashCourt_BE.Services.IService;
 using System.IdentityModel.Tokens.Jwt;
 using System.Text;
 
+// Console Windows mặc định dùng code page cũ nên chữ tiếng Việt trong log thành dấu "?"; đầu ra bị chuyển hướng (container, file) đã là UTF-8
+if (!Console.IsOutputRedirected)
+    Console.OutputEncoding = Encoding.UTF8;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Cờ đổi lúc chạy (runtime-config/feature-flags.json, chỉ khi có thư mục — bản deploy): nguồn cuối nên thắng appsettings và biến môi trường

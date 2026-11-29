@@ -50,7 +50,8 @@ namespace SmashCourt_BE.Services
             // Đọc cờ ở mỗi lần gọi để đổi cấu hình có hiệu lực ngay; tắt thì TADSS không nhận request nào
             TadssCallResult<TadssDecisionResultDto>? tadssResult = null;
             Exception? evaluateError = null;
-            if (_settings.CurrentValue.EnableTadssDecision)
+            var tadssEnabled = _settings.CurrentValue.EnableTadssDecision;
+            if (tadssEnabled)
             {
                 try
                 {
@@ -75,6 +76,15 @@ namespace SmashCourt_BE.Services
                     LogLevel = LogLevel.Error,
                     LogMessage = $"Không gọi được TADSS do lỗi khi dựng request ({evaluateError.GetType().Name}); dùng phương án dự phòng. " +
                                  decision.LogMessage
+                };
+            }
+            else if (!tadssEnabled)
+            {
+                // Mỗi đơn một dòng: nhìn log biết đơn không qua TADSS vì cờ tắt, không nhầm với TADSS không ghi log
+                decision = decision with
+                {
+                    LogLevel = decision.LogLevel == LogLevel.None ? LogLevel.Information : decision.LogLevel,
+                    LogMessage = "Cờ TADSS tắt: không gọi TADSS. " + (decision.LogMessage ?? "Dùng phương án dự phòng cọc 100 %.")
                 };
             }
 

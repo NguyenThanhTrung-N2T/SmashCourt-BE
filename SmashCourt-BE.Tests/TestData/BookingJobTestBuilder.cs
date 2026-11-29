@@ -11,7 +11,7 @@ using SmashCourt_BE.Services.IService;
 namespace SmashCourt_BE.Tests.TestData;
 
 /// <summary>
-/// Dựng <see cref="BookingJob"/> với repository giả cho unit test của Job-01, Job-02, Job-04. Các job này không còn truy vấn DbContext trực tiếp;
+/// Dựng <see cref="BookingJob"/> với repository giả cho unit test của Job-01, Job-02, Job-04, Job-05. Các job này không còn truy vấn DbContext trực tiếp;
 /// context chỉ để dựng job (Job-03 vẫn dùng), không mở kết nối.
 /// </summary>
 internal sealed class BookingJobTestBuilder
@@ -28,6 +28,7 @@ internal sealed class BookingJobTestBuilder
     public Mock<IBookingCancellationService> CancellationService { get; } = new();
     public Mock<ISlotInterestNotificationService> SlotInterestNotifier { get; } = new();
     public Mock<IBroadcastService> Broadcast { get; } = new();
+    public Mock<ISlotInterestRepository> SlotInterestRepository { get; } = new();
     public FakeTimeProvider Time { get; } = new(DefaultNow);
     public ListLogger<BookingJob> Logger { get; } = new();
 
@@ -43,7 +44,7 @@ internal sealed class BookingJobTestBuilder
         var db = new SmashCourtContext(new DbContextOptionsBuilder<SmashCourtContext>().UseNpgsql("Host=localhost;Database=unused").Options);
         return new BookingJob(
             db,
-            Mock.Of<ISlotInterestRepository>(),
+            SlotInterestRepository.Object,
             Broadcast.Object,
             SlotInterestNotifier.Object,
             BookingRepository.Object,

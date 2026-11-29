@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SmashCourt_BE.Helpers;
 
 namespace SmashCourt_BE.Jobs
 {
@@ -33,6 +34,12 @@ namespace SmashCourt_BE.Jobs
                         else
                             skipped++;
                     }
+                    catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+                    {
+                        failed++;
+                        logger.LogWarning("[{Job}] Mất kết nối DB tạm thời khi hủy booking {BookingId} ({Error}); lượt sau xử lý lại",
+                            job, id, TransientDbHelper.Describe(ex));
+                    }
                     catch (Exception ex)
                     {
                         failed++;
@@ -43,6 +50,10 @@ namespace SmashCourt_BE.Jobs
                 logger.LogInformation(
                     "[{Job}] {Candidates} ứng viên: đã hủy {Cancelled}, bỏ qua {Skipped}, lỗi {Failed}. Thời gian chạy: {Ms}ms",
                     job, ids.Count, cancelled, skipped, failed, sw.ElapsedMilliseconds);
+            }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                TransientDbHelper.LogSkippedRun(logger, job, ex);
             }
             catch (Exception ex)
             {

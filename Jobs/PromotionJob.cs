@@ -1,4 +1,5 @@
-﻿using SmashCourt_BE.Jobs.Interfaces;
+﻿using SmashCourt_BE.Helpers;
+using SmashCourt_BE.Jobs.Interfaces;
 using SmashCourt_BE.Repositories.IRepository;
 
 namespace SmashCourt_BE.Jobs
@@ -23,6 +24,10 @@ namespace SmashCourt_BE.Jobs
             {
                 await _repo.UpdateExpiredStatusAsync();
                 _logger.LogInformation("Promotion status job completed");
+            }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                TransientDbHelper.LogSkippedRun(_logger, "Promotion", ex);
             }
             catch (Exception ex)
             {

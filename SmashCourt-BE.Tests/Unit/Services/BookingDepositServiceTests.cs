@@ -272,7 +272,11 @@ public class BookingDepositServiceTests
         _client.VerifyNoOtherCalls();
         _bookings.VerifyNoOtherCalls();
         _history.VerifyNoOtherCalls();
-        Assert.Empty(_logger.Entries);
+        // Một dòng Information mỗi đơn để log phân biệt được "cờ tắt" với "TADSS không ghi log"
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Contains("Cờ TADSS tắt", entry.Message);
+        Assert.Contains(BookingId.ToString(), entry.Message);
     }
 
     [Fact]
@@ -288,6 +292,7 @@ public class BookingDepositServiceTests
         var entry = Assert.Single(_logger.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains(BookingId.ToString(), entry.Message);
+        Assert.Contains("Cờ TADSS tắt", entry.Message);
         _client.VerifyNoOtherCalls();
     }
 

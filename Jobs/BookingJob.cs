@@ -158,6 +158,12 @@ namespace SmashCourt_BE.Jobs
                             pendingPayment++;
                         await NotifyPlayEndedAsync(booking, now);
                     }
+                    catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+                    {
+                        errors++;
+                        _logger.LogWarning("[Job-02] Mất kết nối DB tạm thời khi hoàn tất đơn {BookingId} ({Error}); lượt sau xử lý lại",
+                            booking.Id, TransientDbHelper.Describe(ex));
+                    }
                     catch (Exception ex)
                     {
                         errors++;
@@ -170,6 +176,10 @@ namespace SmashCourt_BE.Jobs
                     "[Job-02] {Candidates} ứng viên hết giờ: hoàn tất {Completed}, chờ thanh toán {PendingPayment}, " +
                     "bỏ qua vì đổi trạng thái {Skipped}, lỗi {Errors}. Thời gian chạy: {Ms}ms",
                     ended.Count, completed, pendingPayment, skipped, errors, sw.ElapsedMilliseconds);
+            }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                TransientDbHelper.LogSkippedRun(_logger, "Job-02", ex);
             }
             catch (Exception ex)
             {
@@ -234,7 +244,7 @@ namespace SmashCourt_BE.Jobs
         // ════════════════════════════════════════════════════════════════════
 
         /// <summary>
-        /// Tác vụ xóa các bản ghi SlotLock đã hết hạn giữ sân.
+        /// Tác vụ xóa các bản ghi SlotLock đã hết hạn giữ sân; chỉ xóa theo hạn nên thử lại một lần khi mất kết nối DB tạm thời.
         /// </summary>
         [DisableConcurrentExecution(timeoutInSeconds: 10)]
         public async Task CleanupExpiredSlotLocksAsync()
@@ -242,15 +252,22 @@ namespace SmashCourt_BE.Jobs
             var sw = Stopwatch.StartNew();
             try
             {
-                var now = DateTimeHelper.GetUtcNow();
-                var deleted = await _db.SlotLocks
-                    .Where(sl => sl.ExpiresAt <= now)
-                    .ExecuteDeleteAsync();
+                var deleted = await TransientDbHelper.RetryOnceAsync(() =>
+                {
+                    var now = DateTimeHelper.GetUtcNow();
+                    return _db.SlotLocks
+                        .Where(sl => sl.ExpiresAt <= now)
+                        .ExecuteDeleteAsync();
+                }, _timeProvider, _logger, "Job-03");
 
                 if (deleted > 0)
                     _logger.LogInformation(
                         "[Job-03] Đã dọn dẹp {Count} slot tạm khóa hết hạn. Thời gian chạy: {Ms}ms",
                         deleted, sw.ElapsedMilliseconds);
+            }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                TransientDbHelper.LogSkippedRun(_logger, "Job-03", ex);
             }
             catch (Exception ex)
             {
@@ -302,6 +319,12 @@ namespace SmashCourt_BE.Jobs
                         LogNoShow(booking);
                         await NotifyNoShowAsync(booking, now);
                     }
+                    catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+                    {
+                        errors++;
+                        _logger.LogWarning("[Job-04] Mất kết nối DB tạm thời khi đánh dấu đơn {BookingId} ({Error}); lượt sau xử lý lại",
+                            booking.Id, TransientDbHelper.Describe(ex));
+                    }
                     catch (Exception ex)
                     {
                         errors++;
@@ -313,6 +336,10 @@ namespace SmashCourt_BE.Jobs
                     "[Job-04] {Candidates} ứng viên quá ân hạn: đã đánh NO_SHOW {Marked}, bỏ qua vì đổi trạng thái {Skipped}, lỗi {Errors}. " +
                     "Thời gian chạy: {Ms}ms",
                     noShows.Count, marked, skipped, errors, sw.ElapsedMilliseconds);
+            }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                TransientDbHelper.LogSkippedRun(_logger, "Job-04", ex);
             }
             catch (Exception ex)
             {
@@ -391,9 +418,14 @@ namespace SmashCourt_BE.Jobs
         {
             try
             {
-                var deleted = await _slotInterestRepo.DeleteExpiredAsync();
+                var deleted = await TransientDbHelper.RetryOnceAsync(
+                    _slotInterestRepo.DeleteExpiredAsync, _timeProvider, _logger, "Job-05");
                 if (deleted > 0)
                     _logger.LogInformation("[Job-05] Đã dọn dẹp {Count} bản đăng ký chờ slot hết hạn.", deleted);
+            }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                TransientDbHelper.LogSkippedRun(_logger, "Job-05", ex);
             }
             catch (Exception ex)
             {

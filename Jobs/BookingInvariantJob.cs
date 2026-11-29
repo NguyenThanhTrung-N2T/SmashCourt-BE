@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Hangfire;
+using SmashCourt_BE.Helpers;
 using SmashCourt_BE.Infrastructure.Telemetry;
 using SmashCourt_BE.Jobs.Interfaces;
 using SmashCourt_BE.Models.Invariants;
@@ -65,6 +66,11 @@ namespace SmashCourt_BE.Jobs
                         "[Invariant] {Checked} đơn (24 giờ và đơn còn hiệu lực), {Count} vi phạm, {New} mới. Đơn đang vi phạm: {Bookings}. Thời gian chạy: {Ms}ms",
                         result.CheckedBookings, result.Violations.Count, fresh.Count,
                         DescribeBookings(result.Violations), sw.ElapsedMilliseconds);
+            }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                _metrics.RecordError();
+                TransientDbHelper.LogSkippedRun(_logger, "Invariant", ex);
             }
             catch (Exception ex)
             {

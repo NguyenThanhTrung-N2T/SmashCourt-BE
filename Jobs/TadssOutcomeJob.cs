@@ -63,6 +63,10 @@ namespace SmashCourt_BE.Jobs
 
                 LogSummary(candidates, cycle, now, sw.ElapsedMilliseconds);
             }
+            catch (Exception ex) when (TransientDbHelper.IsTransient(ex))
+            {
+                TransientDbHelper.LogSkippedRun(_logger, "Outcome", ex);
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "[Outcome] Gặp lỗi không mong muốn. Thời gian chạy: {Ms}ms", sw.ElapsedMilliseconds);
