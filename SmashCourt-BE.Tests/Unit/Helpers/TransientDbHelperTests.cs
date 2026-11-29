@@ -41,7 +41,7 @@ public class TransientDbHelperTests
 
     [Fact]
     public void Describe_WhenWrappedByEf_ReturnsTheRootCauseSentence() =>
-        Assert.Equal("An existing connection was forcibly closed by the remote host.",
+        Assert.Equal(DbErrorFactory.ConnectionResetMessage,
             TransientDbHelper.Describe(DbErrorFactory.ConnectionResetWrappedByEf()));
 
     [Fact]
@@ -77,7 +77,7 @@ public class TransientDbHelperTests
         Assert.Equal(LogLevel.Warning, warning.Level);
         Assert.Null(warning.Exception);
         Assert.Contains("[Job-03]", warning.Message);
-        Assert.Contains("forcibly closed", warning.Message);
+        Assert.Contains(DbErrorFactory.ConnectionResetMessage, warning.Message);
     }
 
     [Fact]
