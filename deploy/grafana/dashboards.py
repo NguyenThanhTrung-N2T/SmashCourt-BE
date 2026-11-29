@@ -607,6 +607,25 @@ BE = Dashboard(
                 ),
                 width=6,
             ),
+            Panel(
+                "Nhật ký gọi TADSS",
+                "logs",
+                [('{service_name="smashcourt-be"} |~ "TADSS (Evaluate|Override|GetDecision|ReportOutcome)|Quyết định cọc|Mạch gọi TADSS" '
+                  '!= "ReportOutcome thành công"', "")],
+                "none",
+                Description(
+                    what="Từng lần BE gọi TADSS và kết quả với đơn: 'TADSS Evaluate thành công HTTP 200 trong … ms. CorrelationId=…' (đánh giá cọc lúc đặt online), "
+                         "'Quyết định cọc <nhánh> cho booking <id>: …' (BE dùng kết quả ra sao: chờ duyệt, từ chối, cọc 100 % khi TADSS lỗi hoặc cờ tắt), "
+                         "Override (Manager duyệt / từ chối), lỗi mạng / quá thời gian / HTTP lỗi, đổi trạng thái mạch ngắt. Bỏ dòng báo outcome thành công (job 5 phút, nhiều và ít giá trị).",
+                    unit="Dòng log, mới nhất ở trên.",
+                    read="Tra một đơn: tìm id booking, lấy CorrelationId ở dòng 'TADSS Evaluate' rồi tìm cùng mã ở panel 'Quyết định gần đây' của tab TADSS. "
+                         "Đơn APPROVED cọc theo TADSS chỉ có dòng 'Evaluate thành công'; 'Cờ TADSS tắt' nghĩa là BE không gọi TADSS.",
+                    threshold="Không có ngưỡng; dòng Warning / Error ở đây cũng có ở hàng Log và panel 'Lời gọi TADSS / AI thất bại'.",
+                    source='Loki, service_name="smashcourt-be" (Integrations/Tadss/TadssClient, TadssCircuit, Services/BookingDepositService)',
+                    tests="OB-BE-1",
+                ),
+                width=24,
+            ),
         ]),
         Section("Tài nguyên", [
             *_resource_panels("smashcourt-be", "OB-BE-1", 6),
@@ -773,6 +792,24 @@ TADSS = Dashboard(
                     tests="OB-1",
                 ),
                 no_value="Không có đơn chờ duyệt",
+            ),
+            Panel(
+                "Quyết định gần đây",
+                "logs",
+                [('{service_name="tadss-runtime"} |~ "cho reservation|Approval window không khả dụng"', "")],
+                "none",
+                Description(
+                    what="Mỗi quyết định một dòng: 'Quyết định <decisionId> cho reservation <bookingId>: <trạng thái> (<mã lý do>), strategy <tên> v<phiên bản>, "
+                         "rule <rule định tuyến>, executionType, fallbackUsed, <ms>, idempotencyKey, correlationId'; thêm dòng 'Approval window không khả dụng' "
+                         "khi strategy muốn chờ duyệt nhưng không còn đủ thời gian duyệt (trả APPROVED cọc 100 %).",
+                    unit="Dòng log, mới nhất ở trên.",
+                    read="reservation là id booking của BE; correlationId trùng với CorrelationId ở panel 'Nhật ký gọi TADSS' của tab BE. "
+                         "fallbackUsed True ⇒ strategy lỗi hoặc quá ngân sách, cọc 100 %. Không có dòng nào ⇒ chưa có đơn online trong khoảng đang xem, hoặc cờ TADSS của BE đang tắt.",
+                    threshold="Không có ngưỡng.",
+                    source='Loki, service_name="tadss-runtime" (TADSS.Application/Decisions/DecisionLogging)',
+                    tests="OB-1",
+                ),
+                width=24,
             ),
         ]),
         Section("Chịu lỗi và cache", [
