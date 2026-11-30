@@ -65,10 +65,21 @@ namespace SmashCourt_BE.Repositories
             return payment;
         }
 
-        public async Task UpdateAsync(Payment payment)
+        public async Task AddRefundedAmountAsync(Guid paymentId, decimal amount, DateTime nowUtc)
         {
-            _context.Payments.Update(payment);
-            await _context.SaveChangesAsync();
+            if (amount <= 0)
+                throw new ArgumentOutOfRangeException(nameof(amount), amount, "Số tiền hoàn phải dương.");
+            if (nowUtc.Kind != DateTimeKind.Utc)
+                throw new ArgumentException("Mốc thời gian phải có Kind = Utc.", nameof(nowUtc));
+
+            var rows = await _context.Payments
+                .Where(p => p.Id == paymentId && p.Status == PaymentTxStatus.SUCCESS && p.RefundedAmount + amount <= p.Amount)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.RefundedAmount, p => p.RefundedAmount + amount)
+                    .SetProperty(p => p.UpdatedAt, nowUtc));
+            if (rows != 1)
+                throw new InvalidOperationException(
+                    $"Không cộng được {amount:N0} đ đã hoàn vào Payment {paymentId}: Payment không còn SUCCESS hoặc số đã hoàn sẽ vượt số đã thu.");
         }
         public async Task<decimal> GetCollectedAmountAsync(Guid invoiceId)
         {

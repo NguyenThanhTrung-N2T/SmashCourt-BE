@@ -49,8 +49,9 @@ public static class CancellationPolicy
             ? BookingCancelReason.SYSTEM_CLEANUP
             : BookingCancelReason.PAYMENT_EXPIRED;
 
-    // Chỉ trả lượt khuyến mãi của đơn đã được tính lượt: đã có tiền về, hoặc thu tại quầy (lượt tính lúc xác nhận)
-    public static bool ShouldReleasePromotionUse(Invoice invoice) =>
-        invoice.PaymentTiming == PaymentTiming.POSTPAID
-        || invoice.Payments.Any(p => p.Status == PaymentTxStatus.SUCCESS);
+    // Chỉ trả lượt khuyến mãi của đơn đã được tính lượt: đã có tiền về, hoặc thu tại quầy (lượt tính lúc xác nhận).
+    // Danh sách Payment truyền vào là danh sách đọc sau khi khóa đơn (tiền về bằng link cũ đúng lúc hủy không bị sót)
+    public static bool ShouldReleasePromotionUse(PaymentTiming timing, IEnumerable<Payment> payments) =>
+        timing == PaymentTiming.POSTPAID
+        || payments.Any(p => p.Status == PaymentTxStatus.SUCCESS);
 }

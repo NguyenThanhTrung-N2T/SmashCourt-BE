@@ -1,3 +1,4 @@
+using SmashCourt_BE.Models.Cancellation;
 using SmashCourt_BE.Models.Deposit;
 using SmashCourt_BE.Services.Deposit;
 using SmashCourt_BE.Common;
@@ -1494,34 +1495,29 @@ namespace SmashCourt_BE.Services
                 throw new AppException(400,
                     "Đơn không ở trạng thái chờ hoàn tiền", ErrorCodes.BadRequest);
 
-            // 4. Mọi khoản hoàn đang chờ của đơn (một khoản cho mỗi Payment đã thu); khách nhận một lần bằng tiền mặt tại chi nhánh
-            var refunds = await _refundRepo.GetPendingByBookingIdAsync(id);
-            if (refunds.Count == 0)
-                throw new AppException(404, "Không tìm thấy bản ghi hoàn tiền", ErrorCodes.NotFound);
-            var refundAmount = refunds.Sum(r => r.Amount);
-
             var now = DateTime.UtcNow;
+            IReadOnlyList<PendingRefund> refunds;
 
             using (var transaction = TransactionScopeHelper.ReadCommitted())
             {
-                // 5.1. Hai nhân viên cùng xác nhận: chỉ một người thắng, người kia không ghi gì
+                // 4. Hai nhân viên cùng xác nhận: chỉ một người thắng, người kia không ghi gì. Câu này cũng là lệnh khóa dòng booking
                 if (await _bookingRepo.UpdateWithStatusCheckAsync(
                         booking.Id, BookingStatus.CANCELLED_REFUNDED, BookingStatus.CANCELLED_PENDING_REFUND) == 0)
                     throw new AppException(409, "Đơn đã được xử lý bởi người khác", ErrorCodes.Conflict);
                 booking.Status = BookingStatus.CANCELLED_REFUNDED;
                 booking.UpdatedAt = now;
 
-                // 5.2. Refund hoàn tất, cộng dồn số đã hoàn vào Payment tương ứng
-                foreach (var refund in refunds)
-                {
-                    refund.Status = RefundStatus.COMPLETED;
-                    refund.ProcessedBy = confirmedBy;
-                    refund.ProcessedAt = now;
-                    await _refundRepo.UpdateAsync(refund);
+                // 5.1. Mọi khoản hoàn đang chờ (một khoản cho mỗi Payment đã thu), đọc SAU khi giữ khóa: IPN của link cũ nào đã commit trước thì
+                // khoản hoàn của nó có trong danh sách (L3, P6-68); IPN tới sau phải chờ và đưa đơn về CANCELLED_PENDING_REFUND. Rỗng ⇒ ném để
+                // rollback cả việc đổi trạng thái
+                refunds = await _refundRepo.GetPendingForBookingAsync(id);
+                if (refunds.Count == 0)
+                    throw new AppException(404, "Không tìm thấy bản ghi hoàn tiền", ErrorCodes.NotFound);
 
-                    refund.Payment.RefundedAmount += refund.Amount;
-                    await _paymentRepo.UpdateAsync(refund.Payment);
-                }
+                // 5.2. Hoàn tất các khoản, cộng dồn số đã hoàn vào đúng Payment bằng câu đúng cột (không ghi lại đối tượng Payment, L3b)
+                await _refundRepo.CompletePendingAsync(refunds.Select(r => r.Id).ToList(), confirmedBy, now);
+                foreach (var refund in refunds)
+                    await _paymentRepo.AddRefundedAmountAsync(refund.PaymentId, refund.Amount, now);
 
                 // 5.3. Hóa đơn REFUNDED (chỉ đổi trạng thái)
                 await _invoiceRepo.SetPaymentStatusAsync(booking.Invoice!.Id, InvoicePaymentStatus.REFUNDED, now);
@@ -1534,6 +1530,9 @@ namespace SmashCourt_BE.Services
 
                 transaction.Complete();
             }
+
+            // Khách nhận một lần bằng tiền mặt tại chi nhánh: tổng mọi khoản
+            var refundAmount = refunds.Sum(r => r.Amount);
 
             // 6. Gửi email xác nhận hoàn tiền NGOÀI transaction
             // Lỗi email không ảnh hưởng đến việc confirm refund

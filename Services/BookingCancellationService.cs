@@ -257,12 +257,16 @@ public class BookingCancellationService : IBookingCancellationService
     {
         var now = UtcNow();
         var previousStatus = booking.Status;
-        // Tiền hoàn tính từ dữ liệu vừa đọc; câu cập nhật dưới chỉ thắng khi trạng thái chưa đổi nên số tiền vẫn đúng
-        var quote = await QuoteRefundAsync(booking, now);
-        var newStatus = quote.Amount > 0 ? BookingStatus.CANCELLED_PENDING_REFUND : BookingStatus.CANCELLED;
+        var playStartUtc = DateTimeHelper.ToUtcFromVietnam(booking.BookingDate, FirstCourt(booking).StartTime);
+        RefundQuote quote;
 
         using (var transaction = TransactionScopeHelper.ReadCommitted())
         {
+            // Khóa dòng booking trước khi đọc Payment để tính tiền hoàn (L2, P6-68). IPN "trả thêm" của link cũ không đổi trạng thái đơn nên
+            // câu cập nhật có điều kiện bên dưới vẫn thắng dù IPN đã ghi thêm một Payment SUCCESS sau lần nạp đơn của lệnh hủy; tính hoàn trên
+            // danh sách Payment nạp trước khóa sẽ bỏ sót khoản đó. Khóa trước là cùng thứ tự "booking trước Payment" của IPN, thanh toán lại, check-out
+            await _bookingRepo.LockAsync(booking.Id);
+
             if (consumeTokenHash != null)
             {
                 var consumed = await _bookingRepo.TryConsumeTokenAsync(booking.Id, consumeTokenHash, now);
@@ -270,8 +274,17 @@ public class BookingCancellationService : IBookingCancellationService
                     throw new AppException(400, "Link hủy đã được sử dụng", ErrorCodes.BadRequest);
             }
 
+            // Đọc lại Payment sau khóa (AsNoTracking): mọi IPN commit trước đã có trong danh sách
+            var payments = booking.Invoice != null
+                ? await _paymentRepo.GetSuccessfulByInvoiceAsync(booking.Invoice.Id)
+                : [];
+            quote = CancellationPolicy.QuoteRefund(await _cancelPolicyRepo.GetAllAsync(), playStartUtc, now, payments);
+            var newStatus = quote.Amount > 0 ? BookingStatus.CANCELLED_PENDING_REFUND : BookingStatus.CANCELLED;
+
+            // Trạng thái nguồn là trạng thái đọc lúc đầu: đơn đã đổi trạng thái (hủy, thanh toán xong, duyệt) ⇒ 0 dòng ⇒ 409 và rollback cả
+            // việc tiêu token. % hoàn ghi cùng câu để sau này chứng minh được số tiền hoàn đúng (D7)
             var won = await _bookingRepo.CancelWithStatusCheckAsync(
-                booking.Id, [previousStatus], newStatus, source, reason, cancelledBy, now) == 1;
+                booking.Id, [previousStatus], newStatus, source, reason, cancelledBy, now, quote.Percent) == 1;
             if (!won)
                 throw new AppException(409, "Đơn đã được xử lý bởi người khác", ErrorCodes.Conflict);
 
@@ -291,13 +304,15 @@ public class BookingCancellationService : IBookingCancellationService
                 });
 
             if (booking.BookingPromotion != null && booking.Invoice != null
-                && CancellationPolicy.ShouldReleasePromotionUse(booking.Invoice))
+                && CancellationPolicy.ShouldReleasePromotionUse(booking.Invoice.PaymentTiming, payments))
                 await _promotionRepo.DecrementUsageCountAsync(booking.BookingPromotion.PromotionId);
 
             transaction.Complete();
         }
 
-        booking.Status = newStatus;
+        var cancelledStatus = quote.Amount > 0 ? BookingStatus.CANCELLED_PENDING_REFUND : BookingStatus.CANCELLED;
+        booking.Status = cancelledStatus;
+        booking.CancelRefundPercent = quote.Percent;
         booking.CancelledAt = now;
         booking.CancelSource = source;
         booking.CancelReason = reason;

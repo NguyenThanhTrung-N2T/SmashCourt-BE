@@ -15,8 +15,6 @@ namespace SmashCourt_BE.Repositories.IRepository
         // tạo payment mới, trả về payment đã được tạo 
         Task<Payment> CreateAsync(Payment payment);
 
-        // cập nhật payment
-        Task UpdateAsync(Payment payment);
         Task<decimal> GetCollectedAmountAsync(Guid invoiceId);
 
         // Ghi nhận tiền về: mọi trạng thái trừ SUCCESS (link cũ đã bị đánh FAILED khi thanh toán lại vẫn được ghi nhận); false khi đã ghi nhận
@@ -27,6 +25,11 @@ namespace SmashCourt_BE.Repositories.IRepository
 
         // Đánh FAILED mọi Payment còn PENDING của hóa đơn, trừ exceptPaymentId; trả số dòng đã đổi
         Task<int> FailPendingByInvoiceAsync(Guid invoiceId, Guid? exceptPaymentId, DateTime nowUtc);
+
+        // Cộng số đã hoàn vào Payment bằng một câu cộng dồn trong DB (không đọc rồi ghi, không ghi lại cột nào khác). Điều kiện: Payment đang
+        // SUCCESS và số đã hoàn sau khi cộng không vượt số đã thu; không đúng 1 dòng ⇒ ném InvalidOperationException (rollback khi chạy
+        // trong transaction của caller). Gọi từng khoản hoàn một (L3b, P6-68)
+        Task AddRefundedAmountAsync(Guid paymentId, decimal amount, DateTime nowUtc);
 
         // Các Payment đã thu của hóa đơn (không track)
         Task<List<Payment>> GetSuccessfulByInvoiceAsync(Guid invoiceId);

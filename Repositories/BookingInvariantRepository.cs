@@ -63,7 +63,8 @@ namespace SmashCourt_BE.Repositories
             var bookings = await _context.Bookings.AsNoTracking()
                 .Where(b => ids.Contains(b.Id))
                 .Select(b => new InvariantBookingRow(
-                    b.Id, b.Status, b.ApprovalExpiresAt, b.CancelReason, b.CancelSource, b.TadssDecisionId, b.CustomerId, b.BookingCode))
+                    b.Id, b.Status, b.ApprovalExpiresAt, b.CancelReason, b.CancelSource, b.TadssDecisionId, b.CustomerId, b.BookingCode,
+                    b.CancelledAt, b.CancelRefundPercent))
                 .ToListAsync(ct);
             var invoices = await _context.Invoices.AsNoTracking()
                 .Where(i => ids.Contains(i.BookingId))
@@ -88,8 +89,18 @@ namespace SmashCourt_BE.Repositories
                 .Select(l => new InvariantLockRow(l.BookingId, l.CourtId, l.Date, l.StartTime, l.EndTime, l.ExpiresAt))
                 .ToListAsync(ct);
             var holding = await HoldingLinesNearAsync(lines, ct);
+            // Sổ cái: mọi Payment (mọi trạng thái) và mọi khoản hoàn của hóa đơn các đơn trong phạm vi, cùng snapshot với các câu đọc trên
+            var payments = await _context.Payments.AsNoTracking()
+                .Where(p => ids.Contains(p.Invoice.BookingId))
+                .Select(p => new InvariantPaymentRow(p.Invoice.BookingId, p.Id, p.Status, p.Amount, p.RefundedAmount))
+                .ToListAsync(ct);
+            var refunds = await _context.Refunds.AsNoTracking()
+                .Where(r => ids.Contains(r.Payment.Invoice.BookingId))
+                .Select(r => new InvariantRefundRow(
+                    r.Payment.Invoice.BookingId, r.Id, r.PaymentId, r.Status, r.Amount, r.RefundPercent, r.CreatedAt))
+                .ToListAsync(ct);
 
-            return new BookingInvariantSnapshot(ids, bookings, invoices, lines, locks, holding);
+            return new BookingInvariantSnapshot(ids, bookings, invoices, lines, locks, holding, payments, refunds);
         }
 
         // Mọi dòng đang giữ sân (của bất kỳ đơn nào) trên cùng sân, cùng ngày với dòng sân của các đơn trong phạm vi. "Đang giữ sân" = đơn hiệu lực,

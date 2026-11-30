@@ -114,6 +114,7 @@ namespace SmashCourt_BE.Repositories.IRepository
         Task<BookingDecisionSnapshot?> GetDecisionSnapshotAsync(Guid bookingId, CancellationToken cancellationToken = default);
 
         // Lõi hủy dùng chung: một lệnh UPDATE có điều kiện trạng thái ghi đủ các cột hủy; không đụng hóa đơn, Payment, khuyến mãi, sân.
+        // refundPercent: % hoàn lệnh hủy đã dùng để tạo khoản hoàn (chỉ đường hủy tính theo chính sách truyền; hủy do hệ thống để null, P6-68 D7).
         // Trả 1 = đã hủy, 0 = không còn ở trạng thái nguồn
         Task<int> CancelWithStatusCheckAsync(
             Guid bookingId,
@@ -122,7 +123,8 @@ namespace SmashCourt_BE.Repositories.IRepository
             CancelSourceEnum source,
             BookingCancelReason reason,
             Guid? cancelledBy,
-            DateTime cancelledAtUtc);
+            DateTime cancelledAtUtc,
+            decimal? refundPercent = null);
 
         // ── Ghi kết quả quyết định cọc ─────────────────────────────────────────────────────────────────
         // Mỗi hàm mở đầu bằng một câu cập nhật có điều kiện trạng thái (thua ⇒ trả false, không ghi gì thêm), rồi mới ghi hóa đơn,
@@ -172,6 +174,7 @@ namespace SmashCourt_BE.Repositories.IRepository
         Task<bool> ShortenPaymentWindowAsync(Guid bookingId, DateTime expiresAtUtc, DateTime nowUtc);
 
         // Thanh toán lại: đặt hạn mới cho hóa đơn và slot lock (caller đã bảo đảm không rút ngắn); false khi đơn không còn PENDING
+        // hoặc hóa đơn chưa có mức cọc (giao dịch 2 của đặt online chưa chạy)
         Task<bool> ExtendPaymentWindowAsync(Guid bookingId, DateTime expiresAtUtc, DateTime nowUtc);
 
         // Check-in: trạng thái đã đọc → IN_PROGRESS kèm giờ check-in, link hủy hết dùng được; false khi trạng thái đã đổi

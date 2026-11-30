@@ -12,14 +12,22 @@ namespace SmashCourt_BE.Models.ViewModels
         IReadOnlyDictionary<Guid, InvariantInvoiceRow> InvoicesByBooking,
         IReadOnlyList<InvariantCourtLine> Lines,
         IReadOnlyList<InvariantLockRow> Locks,
-        IReadOnlyList<InvariantCourtLine> HoldingLines)
+        IReadOnlyList<InvariantCourtLine> HoldingLines,
+        IReadOnlyList<InvariantPaymentRow>? Payments = null,
+        IReadOnlyList<InvariantRefundRow>? Refunds = null)
     {
         public static readonly BookingInvariantSnapshot Empty = new([], [], new Dictionary<Guid, InvariantInvoiceRow>(), [], [], []);
     }
 
     public sealed record InvariantBookingRow(
         Guid Id, BookingStatus Status, DateTime? ApprovalExpiresAt, BookingCancelReason? CancelReason, CancelSourceEnum? CancelSource,
-        Guid? TadssDecisionId, Guid? CustomerId, string BookingCode);
+        Guid? TadssDecisionId, Guid? CustomerId, string BookingCode, DateTime? CancelledAt = null, decimal? CancelRefundPercent = null);
+
+    /// <summary>Mọi Payment (mọi trạng thái) của hóa đơn các đơn trong phạm vi: SC6-11 cần thấy cả Payment không SUCCESS có khoản hoàn.</summary>
+    public sealed record InvariantPaymentRow(Guid BookingId, Guid PaymentId, PaymentTxStatus Status, decimal Amount, decimal RefundedAmount);
+
+    public sealed record InvariantRefundRow(
+        Guid BookingId, Guid RefundId, Guid PaymentId, RefundStatus Status, decimal Amount, decimal RefundPercent, DateTime CreatedAt);
 
     /// <summary>Paid: tổng Payment SUCCESS của hóa đơn; Collected: thực thu (SUCCESS trừ đã hoàn), cùng công thức tính trạng thái thanh toán của BE.</summary>
     public sealed record InvariantInvoiceRow(

@@ -1,3 +1,4 @@
+using SmashCourt_BE.Models.Cancellation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -944,9 +945,11 @@ public class BookingServiceTests
             booking.Id, Guid.NewGuid(), UserRole.OWNER.ToString()));
 
         exception.ShouldBeAppException(400, ErrorCodes.BadRequest, "chờ hoàn tiền");
-        builder.RefundRepository.Verify(x => x.GetPendingByBookingIdAsync(booking.Id), Times.Never);
-        builder.RefundRepository.Verify(x => x.UpdateAsync(It.IsAny<Refund>()), Times.Never);
-        builder.PaymentRepository.Verify(x => x.UpdateAsync(It.IsAny<Payment>()), Times.Never);
+        builder.RefundRepository.Verify(x => x.GetPendingForBookingAsync(booking.Id), Times.Never);
+        builder.RefundRepository.Verify(x => x.CompletePendingAsync(
+            It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<Guid>(), It.IsAny<DateTime>()), Times.Never);
+        builder.PaymentRepository.Verify(x => x.AddRefundedAmountAsync(
+            It.IsAny<Guid>(), It.IsAny<decimal>(), It.IsAny<DateTime>()), Times.Never);
         builder.InvoiceRepository.Verify(x => x.UpdateAsync(It.IsAny<Invoice>()), Times.Never);
         builder.BookingRepository.Verify(x => x.UpdateAsync(It.IsAny<Booking>()), Times.Never);
         builder.LoyaltyTransactionRepository.VerifyNoOtherCalls();
@@ -978,7 +981,8 @@ public class BookingServiceTests
         var goldId = Guid.NewGuid();
         var silverId = Guid.NewGuid();
         builder.BookingRepository.Setup(x => x.GetByIdWithDetailsAsync(booking.Id)).ReturnsAsync(booking);
-        builder.RefundRepository.Setup(x => x.GetPendingByBookingIdAsync(booking.Id)).ReturnsAsync([refund]);
+        builder.RefundRepository.Setup(x => x.GetPendingForBookingAsync(booking.Id))
+            .ReturnsAsync([new PendingRefund(refund.Id, refund.PaymentId, refund.Amount, refund.RefundPercent)]);
         builder.LoyaltyTransactionRepository.Setup(x => x.GetByBookingIdAsync(booking.Id))
             .ReturnsAsync(new LoyaltyTransaction
             {
@@ -1032,7 +1036,8 @@ public class BookingServiceTests
         };
 
         builder.BookingRepository.Setup(x => x.GetByIdWithDetailsAsync(booking.Id)).ReturnsAsync(booking);
-        builder.RefundRepository.Setup(x => x.GetPendingByBookingIdAsync(booking.Id)).ReturnsAsync([refund]);
+        builder.RefundRepository.Setup(x => x.GetPendingForBookingAsync(booking.Id))
+            .ReturnsAsync([new PendingRefund(refund.Id, refund.PaymentId, refund.Amount, refund.RefundPercent)]);
         builder.LoyaltyTransactionRepository.Setup(x => x.GetByBookingIdAsync(booking.Id))
             .ReturnsAsync(new LoyaltyTransaction { BookingId = booking.Id, Points = 200, Type = LoyaltyTransactionType.EARN });
         builder.LoyaltyTransactionRepository.Setup(x => x.GetDeductByBookingIdAsync(booking.Id))

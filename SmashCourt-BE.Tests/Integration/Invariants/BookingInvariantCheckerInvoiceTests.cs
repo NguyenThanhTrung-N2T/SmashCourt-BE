@@ -34,7 +34,8 @@ public sealed class BookingInvariantCheckerInvoiceTests(PostgreSqlIntegrationFix
     [Fact]
     public async Task Sc67_RefundedPartOfASuccessPayment_IsNotCollected()
     {
-        var booking = await SeedPaidInvoiceAsync(InvoicePaymentStatus.PAID, (PaymentTxStatus.SUCCESS, Total, 1m));
+        // Hoàn 50 % (115.000 đ) đã xong: thực thu chỉ còn 115.000 đ, thiếu so với tổng 230.000 đ (khoản hoàn hợp lệ nên chỉ SC6-7 báo)
+        var booking = await SeedPaidInvoiceAsync(InvoicePaymentStatus.PAID, (PaymentTxStatus.SUCCESS, Total, 115_000m));
 
         AssertOnly(await CheckAsync(booking), InvariantRules.PaidInvoiceIsCollected, booking);
     }
@@ -73,6 +74,13 @@ public sealed class BookingInvariantCheckerInvoiceTests(PostgreSqlIntegrationFix
             var payment = TestDataSeeder.NewPayment(order.Invoice.Id, status, amount);
             payment.RefundedAmount = refunded;
             DbContext.Payments.Add(payment);
+            // Số đã hoàn luôn đi kèm một khoản hoàn đã xong đúng tỷ lệ (SC6-12, SC6-15): không có refunded_amount mồ côi
+            if (refunded > 0)
+            {
+                var refund = TestDataSeeder.NewRefund(payment.Id, refunded * 100m / amount, refunded);
+                refund.CreatedAt = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+                DbContext.Refunds.Add(refund);
+            }
         }
         await DbContext.SaveChangesAsync();
         return order.Booking.Id;

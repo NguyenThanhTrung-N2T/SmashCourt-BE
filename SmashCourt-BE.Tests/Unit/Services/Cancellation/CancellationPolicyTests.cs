@@ -232,10 +232,13 @@ public class CancellationPolicyTests
         Payments = payments.Select(s => new Payment { Amount = 10_000, Status = s }).ToList()
     };
 
+    private static bool ReleaseFor(Invoice invoice) =>
+        CancellationPolicy.ShouldReleasePromotionUse(invoice.PaymentTiming, invoice.Payments);
+
     [Fact]
     public void ReleasePromotion_OnlineOrderPaid_IsTrue()
     {
-        Assert.True(CancellationPolicy.ShouldReleasePromotionUse(InvoiceWith(PaymentTiming.PREPAID, PaymentTxStatus.SUCCESS)));
+        Assert.True(ReleaseFor(InvoiceWith(PaymentTiming.PREPAID, PaymentTxStatus.SUCCESS)));
     }
 
     [Theory]
@@ -245,14 +248,14 @@ public class CancellationPolicyTests
     public void ReleasePromotion_OnlineOrderNotPaid_IsFalse(params PaymentTxStatus[] payments)
     {
         // Đơn online chỉ được tính lượt khi tiền về, nên hủy lúc chưa trả không được trả lượt
-        Assert.False(CancellationPolicy.ShouldReleasePromotionUse(InvoiceWith(PaymentTiming.PREPAID, payments)));
+        Assert.False(ReleaseFor(InvoiceWith(PaymentTiming.PREPAID, payments)));
     }
 
     [Fact]
     public void ReleasePromotion_PayAtCounter_IsTrue()
     {
         // Xác nhận không qua VNPay, duyệt 0 %, tại quầy trả sau: lượt đã được tính lúc xác nhận
-        Assert.True(CancellationPolicy.ShouldReleasePromotionUse(InvoiceWith(PaymentTiming.POSTPAID)));
+        Assert.True(ReleaseFor(InvoiceWith(PaymentTiming.POSTPAID)));
     }
 
     // ───────────────────────── Lý do hủy của đơn hết hạn thanh toán (6A-5, B1, spec 4.4.1) ─────────────────────────

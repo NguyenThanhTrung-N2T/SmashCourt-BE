@@ -55,7 +55,7 @@ internal sealed class BookingCancellationServiceTestBuilder
         // Mặc định: mọi câu cập nhật có điều kiện đều thắng, không có đơn khác giữ sân, không ai chờ slot
         BookingRepository.Setup(x => x.CancelWithStatusCheckAsync(
                 It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
-                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()))
+                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()))
             .ReturnsAsync(1);
         BookingRepository.Setup(x => x.TryConsumeTokenAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTime>()))
             .ReturnsAsync(true);

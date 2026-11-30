@@ -216,7 +216,7 @@ public sealed class PaymentGateRepositoryTests(PostgreSqlIntegrationFixture fixt
     // ───────────────────────── Refund ─────────────────────────
 
     [Fact]
-    public async Task GetPendingRefunds_ReturnsEveryPendingRefundOfTheBooking()
+    public async Task GetPendingForBooking_ReturnsEveryPendingRefundOfTheBooking()
     {
         var order = await SeedOrderAsync(BookingStatus.CANCELLED_PENDING_REFUND);
         var other = await SeedOrderAsync(BookingStatus.CANCELLED_PENDING_REFUND);
@@ -231,9 +231,11 @@ public sealed class PaymentGateRepositoryTests(PostgreSqlIntegrationFixture fixt
         DbContext.Refunds.AddRange(pendingA, pendingB, done, otherRefund);
         await DbContext.SaveChangesAsync();
 
-        var refunds = await Refunds.GetPendingByBookingIdAsync(order.Booking.Id);
+        var refunds = await Refunds.GetPendingForBookingAsync(order.Booking.Id);
 
         Assert.Equal(new[] { pendingA.Id, pendingB.Id }.OrderBy(i => i), refunds.Select(r => r.Id).OrderBy(i => i));
-        Assert.All(refunds, r => Assert.NotNull(r.Payment));
+        // Projection: đủ PaymentId, số tiền và % cho từng khoản, không mang đối tượng Payment đã nạp từ trước
+        Assert.Equal((first.Id, 60_000m, 100m), refunds.Where(r => r.Id == pendingA.Id).Select(r => (r.PaymentId, r.Amount, r.RefundPercent)).Single());
+        Assert.Equal((second.Id, 60_000m, 100m), refunds.Where(r => r.Id == pendingB.Id).Select(r => (r.PaymentId, r.Amount, r.RefundPercent)).Single());
     }
 }

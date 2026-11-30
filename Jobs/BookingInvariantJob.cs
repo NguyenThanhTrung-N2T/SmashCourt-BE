@@ -57,6 +57,11 @@ namespace SmashCourt_BE.Jobs
                     _logger.LogError("[Invariant] Đơn {BookingCode} ({BookingId}) vi phạm {Rule}: {RuleTitle}. Chi tiết: {Detail}",
                         violation.BookingLabel, violation.BookingId, violation.Rule, InvariantRules.Title(violation.Rule), violation.Detail);
 
+                // Mục chưa chứng minh được đúng hay sai (đơn hủy trước khi ghi tỷ lệ hoàn): không phải vi phạm nên không email, chỉ ghi số lượng
+                if (result.Inconclusive.Count > 0)
+                    _logger.LogInformation("[Invariant] {Count} mục không kết luận được (không phải vi phạm): {Items}",
+                        result.Inconclusive.Count, DescribeInconclusive(result.Inconclusive));
+
                 if (result.Violations.Count == 0)
                     _logger.LogInformation("[Invariant] {Checked} đơn (24 giờ và đơn còn hiệu lực), không vi phạm. Thời gian chạy: {Ms}ms",
                         result.CheckedBookings, sw.ElapsedMilliseconds);
@@ -79,6 +84,10 @@ namespace SmashCourt_BE.Jobs
                 _logger.LogError(ex, "[Invariant] Không kiểm được tính đúng dữ liệu. Thời gian chạy: {Ms}ms", sw.ElapsedMilliseconds);
             }
         }
+
+        public static string DescribeInconclusive(IReadOnlyList<InvariantInconclusive> items) =>
+            string.Join("; ", items.GroupBy(i => i.Rule).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => $"{InvariantRules.Title(g.Key)} ({g.Key}): {string.Join(", ", g.Select(i => i.BookingLabel).Distinct().Take(10))}"));
 
         // "Đơn đã hủy không có lý do hủy (SC6-6): BK-1, BK-2; …", mỗi đơn một lần trong mỗi điều; quá giới hạn thì "… và N mục khác"
         public static string DescribeBookings(IReadOnlyList<InvariantViolation> violations)

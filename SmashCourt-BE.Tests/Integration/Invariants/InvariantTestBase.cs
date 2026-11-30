@@ -38,10 +38,16 @@ public abstract class InvariantTestBase(PostgreSqlIntegrationFixture fixture) : 
         return order;
     }
 
-    /// <summary>Đơn đã hủy đúng thiết kế: dòng sân tắt, slot lock hết hạn tại Now, có lý do hủy.</summary>
-    protected async Task<PendingOrder> SeedCancelledOrderAsync(BookingStatus status = BookingStatus.CANCELLED)
+    /// <summary>
+    /// Đơn đã hủy đúng thiết kế: dòng sân tắt, slot lock hết hạn tại Now, có lý do hủy. <paramref name="withRefund"/>: đơn chờ hoàn tiền có
+    /// một Payment SUCCESS 200.000 đ và khoản hoàn đang chờ (đơn <c>CANCELLED_PENDING_REFUND</c> không có khoản hoàn chờ là vi phạm SC6-14);
+    /// bài kiểm sổ cái tự dựng khoản thu / hoàn thì truyền false.
+    /// </summary>
+    protected async Task<PendingOrder> SeedCancelledOrderAsync(BookingStatus status = BookingStatus.CANCELLED, bool withRefund = true)
     {
         var order = await SeedOrderAsync(status);
+        if (withRefund && status == BookingStatus.CANCELLED_PENDING_REFUND)
+            await AddPendingRefundAsync(order.Invoice.Id);
         order.Booking.CancelReason = BookingCancelReason.PAYMENT_EXPIRED;
         foreach (var line in await DbContext.BookingCourts.Where(c => c.BookingId == order.Booking.Id).ToListAsync())
             line.IsActive = false;
@@ -69,6 +75,20 @@ public abstract class InvariantTestBase(PostgreSqlIntegrationFixture fixture) : 
         DbContext.BookingCourts.Add(TestDataSeeder.NewBookingCourt(
             booking.Id, court.Id, date ?? PlayDate, TimeOnly.Parse(start), TimeOnly.Parse(end), isActive));
         await DbContext.SaveChangesAsync();
+        if (status == BookingStatus.CANCELLED_PENDING_REFUND)
+            await AddPendingRefundAsync(invoice.Id);
         return booking;
+    }
+
+    // Đơn chờ hoàn tiền thật luôn có khoản thu và khoản hoàn đang chờ (hoàn 100 %, tạo lúc hủy); tạo sau mốc làm tròn P6-62
+    private async Task AddPendingRefundAsync(Guid invoiceId)
+    {
+        var payment = TestDataSeeder.NewPayment(invoiceId, PaymentTxStatus.SUCCESS, 200_000m);
+        DbContext.Payments.Add(payment);
+        var refund = TestDataSeeder.NewRefund(payment.Id, 100m, 200_000m);
+        refund.Status = RefundStatus.PENDING;
+        refund.CreatedAt = CreatedAt;
+        DbContext.Refunds.Add(refund);
+        await DbContext.SaveChangesAsync();
     }
 }

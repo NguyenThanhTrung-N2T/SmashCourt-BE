@@ -246,7 +246,7 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task Retry_OldBookingWithoutDeposit_ChargesTheTotalWithNewLink()
+    public async Task Retry_InvoiceWithoutDeposit_IsConflictAndChargesNothing()
     {
         var builder = new PaymentServiceTestBuilder();
         var customerId = Guid.NewGuid();
@@ -258,14 +258,11 @@ public class PaymentServiceTests
         booking.Invoice = invoice;
         builder.Bookings.Setup(x => x.GetByIdWithDetailsAsync(booking.Id)).ReturnsAsync(booking);
 
-        var result = await builder.Build().RetryPaymentAsync(booking.Id, customerId);
+        // Chưa có mức cọc (L1, P6-68): không thu toàn bộ đơn như trước
+        var error = await Assert.ThrowsAsync<AppException>(() => builder.Build().RetryPaymentAsync(booking.Id, customerId));
 
-        Assert.Equal("https://vnpay.test/retry", result.PaymentUrl);
-        Assert.Equal(300_000m, result.FinalTotal);
-        Assert.Equal("PENDING", result.Status);
-        Assert.Null(result.DepositAmount);
-        Assert.Equal([300_000m], builder.LinkAmounts);
-        builder.Payments.Verify(x => x.CreateAsync(It.Is<Payment>(p =>
-            p.InvoiceId == invoice.Id && p.Amount == 300_000m && p.Status == PaymentTxStatus.PENDING)), Times.Once);
+        error.ShouldBeAppException(409, ErrorCodes.Conflict);
+        Assert.Empty(builder.LinkAmounts);
+        builder.Payments.Verify(x => x.CreateAsync(It.IsAny<Payment>()), Times.Never);
     }
 }

@@ -73,6 +73,7 @@ public sealed class ExpiryRepositoryTests(PostgreSqlIntegrationFixture fixture) 
         var order = await SeedOrderAsync();
         order.Invoice.ExpiresAt = Now.AddSeconds(-1);
         await DbContext.SaveChangesAsync();
+        await GiveDepositAsync(order.Invoice);
         Assert.True(await Repository.IsPaymentWindowOverAsync(order.Booking.Id, Now));
 
         Assert.True(await Repository.ExtendPaymentWindowAsync(order.Booking.Id, Now.AddMinutes(10), Now));

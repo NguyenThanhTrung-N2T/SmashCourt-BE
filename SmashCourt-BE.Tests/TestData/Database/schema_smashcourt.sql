@@ -894,8 +894,10 @@ CREATE TABLE public.bookings (
     approval_resolution_note character varying(500),
     cancel_reason public.booking_cancel_reason,
     tadss_outcome_reported_at timestamp with time zone,
+    cancel_refund_percent numeric(5,2),
     CONSTRAINT chk_bookings_approval_resolution CHECK (((approval_result IS NULL) = (approval_resolved_at IS NULL))),
     CONSTRAINT chk_bookings_cancel_reason CHECK (((cancel_reason IS NULL) OR (status = ANY (ARRAY['CANCELLED'::public.booking_status, 'CANCELLED_PENDING_REFUND'::public.booking_status, 'CANCELLED_REFUNDED'::public.booking_status])))),
+    CONSTRAINT chk_bookings_cancel_refund_percent CHECK (((cancel_refund_percent IS NULL) OR ((cancel_refund_percent >= (0)::numeric) AND (cancel_refund_percent <= (100)::numeric) AND (status = ANY (ARRAY['CANCELLED'::public.booking_status, 'CANCELLED_PENDING_REFUND'::public.booking_status, 'CANCELLED_REFUNDED'::public.booking_status]))))),
     CONSTRAINT chk_bookings_cancelled_at CHECK ((((status = ANY (ARRAY['CANCELLED'::public.booking_status, 'CANCELLED_PENDING_REFUND'::public.booking_status, 'CANCELLED_REFUNDED'::public.booking_status])) AND (cancelled_at IS NOT NULL)) OR (status <> ALL (ARRAY['CANCELLED'::public.booking_status, 'CANCELLED_PENDING_REFUND'::public.booking_status, 'CANCELLED_REFUNDED'::public.booking_status])))),
     CONSTRAINT chk_bookings_guest_info CHECK (((customer_id IS NOT NULL) OR (NULLIF(TRIM(BOTH FROM guest_name), ''::text) IS NOT NULL) OR (NULLIF(TRIM(BOTH FROM guest_phone), ''::text) IS NOT NULL))),
     CONSTRAINT chk_bookings_pending_approval CHECK (((status <> 'PENDING_APPROVAL'::public.booking_status) OR ((tadss_decision_id IS NOT NULL) AND (approval_expires_at IS NOT NULL))))

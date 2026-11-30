@@ -61,7 +61,17 @@ public class BookingCancellationServiceTests
     {
         var builder = new BookingCancellationServiceTestBuilder();
         builder.BookingRepository.Setup(x => x.GetByIdWithDetailsAsync(order.Booking.Id)).ReturnsAsync(order.Booking);
+        ServePaymentsAfterTheLock(builder, order);
         return builder;
+    }
+
+    // Lệnh hủy đọc lại Payment đã thu SAU khi khóa đơn (L2, P6-68): mock trả đúng dữ liệu của đơn
+    private static void ServePaymentsAfterTheLock(BookingCancellationServiceTestBuilder builder, Order order)
+    {
+        if (order.Booking.Invoice is not { } invoice)
+            return;
+        builder.PaymentRepository.Setup(x => x.GetSuccessfulByInvoiceAsync(invoice.Id))
+            .ReturnsAsync(() => invoice.Payments.Where(p => p.Status == PaymentTxStatus.SUCCESS).ToList());
     }
 
     private static BookingCancellationServiceTestBuilder BuilderForToken(Order order, DateTime? expiresAt = null)
@@ -70,6 +80,7 @@ public class BookingCancellationServiceTests
         order.Booking.CancelTokenExpiresAt = expiresAt ?? Now.AddHours(24);
         var builder = new BookingCancellationServiceTestBuilder();
         builder.BookingRepository.Setup(x => x.GetByCancelTokenAsync(CancelTokenHelper.Hash(RawToken))).ReturnsAsync(order.Booking);
+        ServePaymentsAfterTheLock(builder, order);
         return builder;
     }
 
@@ -82,19 +93,19 @@ public class BookingCancellationServiceTests
             builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
                 order.Booking.Id,
                 It.Is<IReadOnlyCollection<BookingStatus>>(s => s.SequenceEqual(new[] { from })),
-                to, source, reason, It.IsAny<Guid?>(), Now), Times.Once);
+                to, source, reason, It.IsAny<Guid?>(), Now, It.IsAny<decimal?>()), Times.Once);
         else
             builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
                 order.Booking.Id,
                 It.Is<IReadOnlyCollection<BookingStatus>>(s => s.SequenceEqual(new[] { from })),
-                to, source, reason, cancelledBy, Now), Times.Once);
+                to, source, reason, cancelledBy, Now, It.IsAny<decimal?>()), Times.Once);
     }
 
     private static void VerifyNothingWritten(BookingCancellationServiceTestBuilder builder)
     {
         builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
             It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
-            It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()), Times.Never);
+            It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()), Times.Never);
         builder.BookingRepository.Verify(x => x.TryConsumeTokenAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTime>()), Times.Never);
         builder.SlotLockRepository.Verify(x => x.DeleteByBookingIdAsync(It.IsAny<Guid>()), Times.Never);
         builder.RefundRepository.Verify(x => x.CreateAsync(It.IsAny<Refund>()), Times.Never);
@@ -226,6 +237,74 @@ public class BookingCancellationServiceTests
         builder.RefundRepository.Verify(x => x.CreateAsync(It.Is<Refund>(r => r.PaymentId == second.Id && r.Amount == 60_000m)), Times.Once);
     }
 
+    // ───────────────────────── L2 (P6-68): khóa trước, đọc Payment sau, ghi % hoàn ─────────────────────────
+
+    private static void RecordCalls(BookingCancellationServiceTestBuilder builder, Order order, List<string> calls, params Payment[] afterTheLock)
+    {
+        builder.BookingRepository.Setup(x => x.LockAsync(order.Booking.Id)).Callback(() => calls.Add("lock")).Returns(Task.CompletedTask);
+        builder.BookingRepository.Setup(x => x.TryConsumeTokenAsync(order.Booking.Id, It.IsAny<string>(), It.IsAny<DateTime>()))
+            .Callback(() => calls.Add("token")).ReturnsAsync(true);
+        builder.PaymentRepository.Setup(x => x.GetSuccessfulByInvoiceAsync(order.Booking.Invoice!.Id))
+            .Callback(() => calls.Add("payments")).ReturnsAsync(afterTheLock.ToList());
+        builder.BookingRepository.Setup(x => x.CancelWithStatusCheckAsync(
+                It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
+                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()))
+            .Callback(() => calls.Add("cancel")).ReturnsAsync(1);
+    }
+
+    [Fact]
+    public async Task Staff_PaymentThatArrivedAfterTheLoad_IsRefundedBecauseRefundsAreQuotedAfterTheLock()
+    {
+        // IPN của link cũ commit sau khi lệnh hủy nạp đơn ("trả thêm", trạng thái đơn không đổi): danh sách đã nạp chỉ có first,
+        // danh sách đọc sau khóa có thêm late. Mã cũ tính hoàn trên danh sách đã nạp nên bỏ sót late
+        var first = Paid(60_000m);
+        var order = CreateOrder(BookingStatus.PAID_ONLINE, payments: [first]);
+        var late = Paid(60_000m);
+        var builder = BuilderFor(order);
+        var calls = new List<string>();
+        RecordCalls(builder, order, calls, first, late);
+
+        await builder.Build().CancelByStaffAsync(order.Booking.Id, Guid.NewGuid(), nameof(UserRole.OWNER));
+
+        Assert.Equal(["lock", "payments", "cancel"], calls);
+        builder.RefundRepository.Verify(x => x.CreateAsync(It.Is<Refund>(r => r.PaymentId == first.Id && r.Amount == 60_000m)), Times.Once);
+        builder.RefundRepository.Verify(x => x.CreateAsync(It.Is<Refund>(r => r.PaymentId == late.Id && r.Amount == 60_000m)), Times.Once);
+        // Tỷ lệ hoàn đã dùng ghi cùng câu hủy (D7); có tiền hoàn nên đơn chờ hoàn
+        builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
+            order.Booking.Id, It.IsAny<IReadOnlyCollection<BookingStatus>>(), BookingStatus.CANCELLED_PENDING_REFUND,
+            CancelSourceEnum.STAFF, BookingCancelReason.STAFF_CANCELLED, It.IsAny<Guid?>(), Now, 100m), Times.Once);
+        Assert.Equal(100m, order.Booking.CancelRefundPercent);
+    }
+
+    [Fact]
+    public async Task Link_LocksBeforeConsumingTheTokenAndBeforeReadingPayments()
+    {
+        var order = CreateOrder(BookingStatus.PAID_ONLINE, payments: [Paid(60_000m)]);
+        var builder = BuilderForToken(order);
+        var calls = new List<string>();
+        RecordCalls(builder, order, calls, order.Booking.Invoice!.Payments.ToArray());
+
+        await builder.Build().CancelByTokenAsync(RawToken);
+
+        Assert.Equal(["lock", "token", "payments", "cancel"], calls);
+    }
+
+    [Fact]
+    public async Task Staff_CancelTooCloseToTheStart_RecordsZeroPercentAndCreatesNoRefund()
+    {
+        // Còn 1 giờ, không mốc nào áp dụng. Hoàn 0 % là quyết định đã ghi (0, không null): bằng chứng cho SC6-8 khi đơn hủy có thu
+        // mà không có khoản hoàn
+        var order = CreateOrder(BookingStatus.PAID_ONLINE, date: new DateOnly(2026, 11, 20), start: new TimeOnly(18, 0), payments: [Paid(60_000m)]);
+        var builder = BuilderFor(order);
+
+        await builder.Build().CancelByStaffAsync(order.Booking.Id, Guid.NewGuid(), nameof(UserRole.OWNER));
+
+        builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
+            order.Booking.Id, It.IsAny<IReadOnlyCollection<BookingStatus>>(), BookingStatus.CANCELLED,
+            It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), Now, 0m), Times.Once);
+        builder.RefundRepository.Verify(x => x.CreateAsync(It.IsAny<Refund>()), Times.Never);
+    }
+
     [Fact]
     public async Task Staff_AfterStartTime_CanStillCancel()
     {
@@ -287,7 +366,7 @@ public class BookingCancellationServiceTests
         var builder = BuilderFor(order);
         builder.BookingRepository.Setup(x => x.CancelWithStatusCheckAsync(
                 It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
-                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()))
+                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()))
             .ReturnsAsync(0);
 
         var error = await Assert.ThrowsAsync<AppException>(
@@ -560,7 +639,7 @@ public class BookingCancellationServiceTests
         error.ShouldBeAppException(400, ErrorCodes.BadRequest, "đã được sử dụng");
         builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
             It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
-            It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()), Times.Never);
+            It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()), Times.Never);
     }
 
     [Fact]

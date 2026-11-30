@@ -37,6 +37,7 @@ namespace SmashCourt_BE.Models.Entities
         public string? ApprovalResolutionNote { get; set; }
         public BookingCancelReason? CancelReason { get; set; }
         public DateTime? TadssOutcomeReportedAt { get; set; }      // Đã báo kết quả booking về TADSS
+        public decimal? CancelRefundPercent { get; set; }          // % hoàn đã dùng lúc khách / nhân viên hủy (P6-68, D7); NULL với hủy do hệ thống và đơn hủy cũ
 
         // Navigation
         public Branch Branch { get; set; } = null!;

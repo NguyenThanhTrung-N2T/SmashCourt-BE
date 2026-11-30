@@ -59,6 +59,15 @@ public abstract class BookingDepositTestBase(PostgreSqlIntegrationFixture fixtur
         return new PendingOrder(booking, invoice, seed, courts, locks);
     }
 
+    /// <summary>Hóa đơn đã có mức cọc như sau giao dịch 2 (cọc 100 %, dự phòng): điều kiện để thanh toán lại (L1, P6-68).</summary>
+    protected async Task GiveDepositAsync(Invoice invoice)
+    {
+        invoice.DepositRate = 1m;
+        invoice.DepositAmount = invoice.FinalTotal;
+        invoice.DepositSource = DepositSource.FULL_PAYMENT_FALLBACK;
+        await DbContext.SaveChangesAsync();
+    }
+
     /// <summary>Đọc lại từ DB, bỏ qua change tracker (các hàm ExecuteUpdate không cập nhật entity đang được track).</summary>
     protected Task<Booking> ReloadBookingAsync(Guid bookingId) =>
         DbContext.Bookings.AsNoTracking().SingleAsync(b => b.Id == bookingId);

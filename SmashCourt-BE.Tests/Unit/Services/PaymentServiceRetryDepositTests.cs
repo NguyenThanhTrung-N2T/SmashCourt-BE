@@ -16,7 +16,7 @@ using SmashCourt_BE.Tests.TestData;
 namespace SmashCourt_BE.Tests.Unit.Services;
 
 /// <summary>
-/// "Thanh toán cọc": số tiền = tiền cọc của hóa đơn (đơn cũ không có cọc: finalTotal), hạn theo PaymentHoldPolicy.TryForRetry,
+/// "Thanh toán cọc": số tiền = tiền cọc của hóa đơn (chưa có mức cọc ⇒ 409, P6-68), hạn theo PaymentHoldPolicy.TryForRetry,
 /// tới hạn giữ chỗ ⇒ 400 PAYMENT_HOLD_EXPIRED; đơn đổi trạng thái giữa lúc đọc và lúc ghi ⇒ 409.
 /// </summary>
 [Trait("Category", TestCategories.Payment)]
@@ -73,13 +73,30 @@ public class PaymentServiceRetryDepositTests
     }
 
     [Fact]
-    public async Task BookingBeforePhase6_WithoutDeposit_ChargesTheTotal()
+    public async Task InvoiceWithoutDeposit_IsConflict_NoWindowExtendedNoPaymentCreated()
     {
+        // L1 (P6-68): hóa đơn chưa có mức cọc = BE còn chờ TADSS giữa hai transaction; không thu tiền, không kéo hạn
         var booking = Booking(deposit: null);
 
-        await CreateService().RetryPaymentAsync(booking.Id, _customerId);
+        var error = await Assert.ThrowsAsync<AppException>(() => CreateService().RetryPaymentAsync(booking.Id, _customerId));
 
-        Assert.Equal([200_000m], _builder.LinkAmounts);
+        error.ShouldBeAppException(409, ErrorCodes.Conflict);
+        Assert.Empty(_builder.LinkAmounts);
+        _builder.Bookings.Verify(x => x.ExtendPaymentWindowAsync(It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<DateTime>()), Times.Never);
+        _builder.Payments.Verify(x => x.CreateAsync(It.IsAny<Payment>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DepositSourceWithoutAmount_IsCorruptData_NothingIsCharged()
+    {
+        // Có nguồn cọc mà thiếu số tiền: không đoán số tiền thu (không còn quay về FinalTotal)
+        var booking = Booking(deposit: null);
+        booking.Invoice!.DepositSource = DepositSource.TADSS;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService().RetryPaymentAsync(booking.Id, _customerId));
+
+        Assert.Empty(_builder.LinkAmounts);
+        _builder.Payments.Verify(x => x.CreateAsync(It.IsAny<Payment>()), Times.Never);
     }
 
     // ── Hạn ───────────────────────────────────────────────────────────────
@@ -140,9 +157,9 @@ public class PaymentServiceRetryDepositTests
     }
 
     [Fact]
-    public async Task BookingBeforePhase6_WithoutHoldDeadline_UsesCreatedPlusFifteenMinutes()
+    public async Task BookingWithoutHoldDeadline_UsesCreatedPlusFifteenMinutes()
     {
-        var booking = Booking(deposit: null);
+        var booking = Booking();
         booking.Invoice!.HoldDeadline = null;
         _builder.Time.Advance(TimeSpan.FromMinutes(8));
 

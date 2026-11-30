@@ -21,8 +21,8 @@ public static class StagingInvariantRunner
     private static readonly ConcurrentDictionary<string, NpgsqlDataSource> DataSources = new();
 
     private sealed record Snapshot(
-        IReadOnlyList<InvariantViolation> Violations, int CheckedBookings, List<(Guid BookingId, Guid DecisionId)> Decisions,
-        List<OrphanDecision> Orphans, string? OrphanError);
+        IReadOnlyList<InvariantViolation> Violations, IReadOnlyList<InvariantInconclusive> Inconclusive, int CheckedBookings,
+        List<(Guid BookingId, Guid DecisionId)> Decisions, List<OrphanDecision> Orphans, string? OrphanError);
 
     /// <summary>Data source dùng chung của chuỗi kết nối (test seed dữ liệu bằng chính nó để không sinh thêm service provider của EF).</summary>
     internal static NpgsqlDataSource DataSourceFor(string connectionString) =>
@@ -71,7 +71,10 @@ public static class StagingInvariantRunner
         var snapshot = await BookingInvariantChecker.InSnapshotAsync(db, () => ReadSnapshotAsync(db, options, startedAt, ct), ct);
 
         var violations = snapshot.Violations.ToList();
-        var inconclusive = new List<InconclusiveCheck>();
+        // Mục không kết luận được của luật sổ cái (SC6-8 với đơn hủy trước khi ghi tỷ lệ hoàn) cùng danh sách với các mục của SC6-5
+        var inconclusive = snapshot.Inconclusive
+            .Select(i => new InconclusiveCheck(i.Rule, i.BookingId, null, $"{i.BookingLabel}: {i.Reason}"))
+            .ToList();
         foreach (var check in await CheckDecisionsAsync(options, snapshot.Decisions, ct))
         {
             if (check.Outcome == DecisionCheckOutcome.Missing)
@@ -92,7 +95,8 @@ public static class StagingInvariantRunner
     private static async Task<Snapshot> ReadSnapshotAsync(SmashCourtContext db, StagingRunOptions options, DateTime now, CancellationToken ct)
     {
         var scope = BookingScope.Between(options.FromUtc, options.ToUtc);
-        var violations = await BookingInvariantChecker.CheckAsync(db, scope, now, ct);
+        var check = await BookingInvariantChecker.CheckFullAsync(db, scope, now, ct);
+        var violations = check.Violations;
         var ids = await BookingInvariantChecker.ResolveScopeAsync(db, scope, ct);
         var decisions = (await db.Bookings.AsNoTracking()
                 .Where(b => ids.Contains(b.Id) && b.TadssDecisionId != null)
@@ -104,11 +108,11 @@ public static class StagingInvariantRunner
         try
         {
             var orphans = await FindOrphansAsync(db, options.FromUtc, options.ToUtc, ct);
-            return new Snapshot(violations, ids.Count, decisions, orphans, null);
+            return new Snapshot(violations, check.Inconclusive, ids.Count, decisions, orphans, null);
         }
         catch (PostgresException ex)
         {
-            return new Snapshot(violations, ids.Count, decisions, [], $"Không đọc được tadss.decision_executions: {ex.MessageText}");
+            return new Snapshot(violations, check.Inconclusive, ids.Count, decisions, [], $"Không đọc được tadss.decision_executions: {ex.MessageText}");
         }
     }
 

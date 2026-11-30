@@ -899,7 +899,8 @@ namespace SmashCourt_BE.Repositories
             CancelSourceEnum source,
             BookingCancelReason reason,
             Guid? cancelledBy,
-            DateTime cancelledAtUtc)
+            DateTime cancelledAtUtc,
+            decimal? refundPercent = null)
         {
             if (expectedStatuses.Count == 0)
                 throw new ArgumentException("Phải có ít nhất một trạng thái nguồn.", nameof(expectedStatuses));
@@ -918,6 +919,7 @@ namespace SmashCourt_BE.Repositories
                     .SetProperty(b => b.CancelSource, source)
                     .SetProperty(b => b.CancelReason, reason)
                     .SetProperty(b => b.CancelledBy, cancelledBy)
+                    .SetProperty(b => b.CancelRefundPercent, refundPercent)
                     .SetProperty(b => b.UpdatedAt, cancelledAtUtc));
         }
 
@@ -1218,8 +1220,12 @@ namespace SmashCourt_BE.Repositories
             EnsureUtc(expiresAtUtc, nameof(expiresAtUtc));
             EnsureUtc(nowUtc, nameof(nowUtc));
 
+            // Hóa đơn phải đã có mức cọc: chưa có nghĩa là giao dịch 2 của đặt online chưa chạy (hoặc đã lỗi), mức cọc chưa chốt thì chưa thu được
+            // tiền (L1, P6-68). Ở Read Committed, khi đợi khóa dòng booking của giao dịch 2 rồi kiểm lại, truy vấn con có thể vẫn thấy hóa đơn cũ:
+            // chỉ có thể từ chối nhầm (khách bấm lại sau ít giây), không bao giờ cho qua khi chưa có mức cọc
             var stillPending = await _context.Bookings
-                .Where(b => b.Id == bookingId && b.Status == BookingStatus.PENDING)
+                .Where(b => b.Id == bookingId && b.Status == BookingStatus.PENDING
+                    && _context.Invoices.Any(i => i.BookingId == b.Id && i.DepositSource != null))
                 .ExecuteUpdateAsync(s => s.SetProperty(b => b.UpdatedAt, nowUtc)) == 1;
             if (!stillPending)
                 return false;

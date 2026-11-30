@@ -64,7 +64,7 @@ public class BookingCancellationServiceExpiryTests
         builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
             order.Booking.Id,
             It.Is<IReadOnlyCollection<BookingStatus>>(s => s.Count == 1 && s.Contains(from)),
-            BookingStatus.CANCELLED, CancelSourceEnum.SYSTEM, reason, null, Now), Times.Once);
+            BookingStatus.CANCELLED, CancelSourceEnum.SYSTEM, reason, null, Now, null), Times.Once);
 
     private static void VerifyNothingWrittenAfterCheck(BookingCancellationServiceTestBuilder builder)
     {
@@ -178,7 +178,7 @@ public class BookingCancellationServiceExpiryTests
         builder.BookingRepository.Setup(x => x.IsPaymentWindowOverAsync(order.Booking.Id, Now)).Callback(() => calls.Add("check")).ReturnsAsync(true);
         builder.BookingRepository.Setup(x => x.CancelWithStatusCheckAsync(
                 It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
-                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()))
+                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()))
             .Callback(() => calls.Add("cancel")).ReturnsAsync(1);
         builder.PaymentRepository.Setup(x => x.FailPendingByInvoiceAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()))
             .Callback(() => calls.Add("payment")).ReturnsAsync(1);
@@ -217,7 +217,7 @@ public class BookingCancellationServiceExpiryTests
         builder.BookingRepository.Verify(x => x.LockAsync(order.Booking.Id), Times.Once);
         builder.BookingRepository.Verify(x => x.CancelWithStatusCheckAsync(
             It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
-            It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()), Times.Never);
+            It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()), Times.Never);
         VerifyNothingWrittenAfterCheck(builder);
         VerifyNoNotification(builder);
         Assert.Equal(BookingStatus.PENDING, order.Booking.Status);
@@ -231,7 +231,7 @@ public class BookingCancellationServiceExpiryTests
         var builder = BuilderFor(order);
         builder.BookingRepository.Setup(x => x.CancelWithStatusCheckAsync(
                 It.IsAny<Guid>(), It.IsAny<IReadOnlyCollection<BookingStatus>>(), It.IsAny<BookingStatus>(),
-                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()))
+                It.IsAny<CancelSourceEnum>(), It.IsAny<BookingCancelReason>(), It.IsAny<Guid?>(), It.IsAny<DateTime>(), It.IsAny<decimal?>()))
             .ReturnsAsync(0);
 
         Assert.False(await builder.Build().ExpireUnpaidAsync(order.Booking.Id));

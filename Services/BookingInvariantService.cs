@@ -23,7 +23,8 @@ public class BookingInvariantService : IBookingInvariantService
         ValidateScope(scope);
 
         var snapshot = await _repository.LoadAsync(scope, ct);
-        return new InvariantCheckResult(snapshot.ScopedBookingIds.Count, BookingInvariantRules.Evaluate(snapshot, nowUtc));
+        var evaluation = BookingInvariantRules.EvaluateAll(snapshot, nowUtc);
+        return new InvariantCheckResult(snapshot.ScopedBookingIds.Count, evaluation.Violations) { Inconclusive = evaluation.Inconclusive };
     }
 
     private static void ValidateScope(BookingScope scope)

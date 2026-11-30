@@ -99,6 +99,7 @@ public sealed class BookingStateGateRepositoryTests(PostgreSqlIntegrationFixture
     public async Task ExtendPaymentWindow_PendingOrder_MovesInvoiceAndLocksTogether()
     {
         var order = await SeedOrderAsync(courtCount: 2);
+        await GiveDepositAsync(order.Invoice);
         var newExpiry = CreatedAt.AddMinutes(13);
 
         Assert.True(await Repository.ExtendPaymentWindowAsync(order.Booking.Id, newExpiry, Now));
@@ -114,10 +115,27 @@ public sealed class BookingStateGateRepositoryTests(PostgreSqlIntegrationFixture
     public async Task ExtendPaymentWindow_OrderNoLongerPending_Loses(BookingStatus status)
     {
         var order = await SeedOrderAsync(status);
+        await GiveDepositAsync(order.Invoice);
 
         Assert.False(await Repository.ExtendPaymentWindowAsync(order.Booking.Id, CreatedAt.AddMinutes(13), Now));
 
         Assert.Equal(CreatedAt.AddMinutes(10), (await ReloadInvoiceAsync(order.Booking.Id)).ExpiresAt);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-28")]
+    public async Task ExtendPaymentWindow_PendingOrderWithoutDeposit_LosesAndChangesNothing()
+    {
+        // L1 (P6-68): hóa đơn chưa có mức cọc (giao dịch 2 chưa chạy) ⇒ không kéo hạn của hóa đơn lẫn slot lock
+        var order = await SeedOrderAsync(courtCount: 2);
+
+        Assert.False(await Repository.ExtendPaymentWindowAsync(order.Booking.Id, CreatedAt.AddMinutes(13), Now));
+
+        var invoice = await ReloadInvoiceAsync(order.Booking.Id);
+        Assert.Equal(CreatedAt.AddMinutes(10), invoice.ExpiresAt);
+        Assert.Null(invoice.DepositSource);
+        Assert.All(await ReloadLocksAsync(order.Booking.Id), l => Assert.Equal(CreatedAt.AddMinutes(10), l.ExpiresAt));
+        Assert.Equal(CreatedAt, (await ReloadBookingAsync(order.Booking.Id)).UpdatedAt);
     }
 
     // ───────────────────────── Trạng thái hóa đơn ─────────────────────────

@@ -67,6 +67,12 @@ namespace SmashCourt_BE.Services
             var invoice = booking.Invoice
                 ?? throw new AppException(500, "Không tìm thấy hóa đơn", ErrorCodes.InternalError);
 
+            // Chưa có mức cọc: BE còn đang chờ TADSS giữa hai transaction của đặt online (hoặc transaction 2 đã lỗi, Job-01 sẽ dọn). Thu tiền lúc này
+            // sẽ thu sai số (cả đơn) và có thể trái với kết quả TADSS sắp ghi (NEED_APPROVAL, REJECTED): L1, P6-68. Chốt chặn thật khi đua là
+            // điều kiện của ExtendPaymentWindowAsync; kiểm sớm ở đây để báo rõ
+            if (invoice.DepositSource == null)
+                throw new AppException(409, "Đơn đang được xử lý, vui lòng tải lại sau ít giây", ErrorCodes.Conflict);
+
             // Hạn giữ chỗ tuyệt đối kiểm trước hạn thanh toán, vì hạn thanh toán không bao giờ vượt hạn giữ chỗ.
             //    Đơn cũ không có hold_deadline ⇒ coi là giờ tạo + PaymentHoldMaxMinutes
             var settings = _paymentSettings.CurrentValue;
@@ -90,8 +96,9 @@ namespace SmashCourt_BE.Services
             if (!PaymentHoldPolicy.TryGetPaymentLinkExpiry(now, newExpiresAt, settings.PaymentLinkBufferMinutes, out var linkExpiresAt))
                 throw new AppException(400, "Không còn đủ thời gian thanh toán, vui lòng đặt lại", ErrorCodes.PaymentHoldExpired);
 
-            // Thu online đúng tiền cọc đã chốt; đơn cũ chưa có cọc thì thu toàn bộ
-            var amount = invoice.DepositAmount ?? invoice.FinalTotal;
+            // Thu online đúng tiền cọc đã chốt. Có nguồn cọc mà thiếu số tiền là dữ liệu hỏng: không đoán số tiền thu
+            var amount = invoice.DepositAmount
+                ?? throw new InvalidOperationException($"Hóa đơn {invoice.Id} có nguồn cọc {invoice.DepositSource} nhưng không có số tiền cọc.");
             var courtNames = string.Join(", ",
                 booking.BookingCourts.Select(bc => bc.Court?.Name).Where(n => n != null).Distinct());
             if (string.IsNullOrEmpty(courtNames))

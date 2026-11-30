@@ -14,13 +14,17 @@ public static class BookingInvariantRules
     private static readonly BookingStatus[] PaidStatuses = [BookingStatus.CONFIRMED, BookingStatus.PAID_ONLINE];
 
     // Vi phạm sắp theo (điều, đơn, mô tả) để kết quả tất định
-    public static IReadOnlyList<InvariantViolation> Evaluate(BookingInvariantSnapshot snapshot, DateTime nowUtc)
+    public static IReadOnlyList<InvariantViolation> Evaluate(BookingInvariantSnapshot snapshot, DateTime nowUtc) =>
+        EvaluateAll(snapshot, nowUtc).Violations;
+
+    /// <summary>Vi phạm cùng các mục không kết luận được (chưa chứng minh đúng hay sai); cả hai sắp tất định.</summary>
+    public static InvariantEvaluation EvaluateAll(BookingInvariantSnapshot snapshot, DateTime nowUtc)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (nowUtc.Kind != DateTimeKind.Utc)
             throw new ArgumentException("nowUtc phải có Kind = Utc.", nameof(nowUtc));
         if (snapshot.ScopedBookingIds.Count == 0)
-            return [];
+            return new InvariantEvaluation([], []);
 
         var now = nowUtc;
         var active = BookingStatusTransition.GetActiveStatuses();
@@ -28,6 +32,9 @@ public static class BookingInvariantRules
         var linesByBooking = snapshot.Lines.ToLookup(l => l.BookingId);
         var locksByBooking = snapshot.Locks.ToLookup(l => l.BookingId);
         var violations = new List<InvariantViolation>();
+        var inconclusive = new List<InvariantInconclusive>();
+        var paymentsByBooking = (snapshot.Payments ?? []).ToLookup(p => p.BookingId);
+        var refundsByBooking = (snapshot.Refunds ?? []).ToLookup(r => r.BookingId);
 
         foreach (var booking in snapshot.Bookings)
         {
@@ -35,6 +42,7 @@ public static class BookingInvariantRules
             var bookingLines = linesByBooking[booking.Id].ToList();
             var bookingLocks = locksByBooking[booking.Id].ToList();
             void Report(string rule, string detail) => violations.Add(new InvariantViolation(rule, booking.Id, detail, booking.BookingCode));
+            void Inconclusive(string rule, string reason) => inconclusive.Add(new InvariantInconclusive(rule, booking.Id, reason, booking.BookingCode));
 
             // Đơn đã xác nhận qua luồng cọc phải có tiền SUCCESS của đúng hóa đơn đủ mức cọc
             if (PaidStatuses.Contains(booking.Status) && invoice?.DepositSource != null
@@ -85,6 +93,9 @@ public static class BookingInvariantRules
             if (booking.Status == BookingStatus.PENDING && invoice?.HoldDeadline == null)
                 Report(InvariantRules.PendingHasHoldDeadline,
                     invoice == null ? "PENDING không có hóa đơn" : "PENDING có hóa đơn thiếu hold_deadline");
+
+            // Sổ cái thu / hoàn (SC6-8…15), đối chiếu theo từng Payment
+            BookingLedgerRules.Check(booking, paymentsByBooking[booking.Id].ToList(), refundsByBooking[booking.Id].ToList(), Report, Inconclusive);
         }
 
         // Đơn sở hữu một cặp trùng giờ luôn nằm trong phạm vi nên có mã trong snapshot.Bookings
@@ -92,11 +103,17 @@ public static class BookingInvariantRules
         violations.AddRange(DoubleBookings(snapshot.HoldingLines, snapshot.ScopedBookingIds.ToHashSet())
             .Select(v => v with { BookingCode = codes.GetValueOrDefault(v.BookingId) }));
 
-        return violations
-            .OrderBy(v => v.Rule, StringComparer.Ordinal)
-            .ThenBy(v => v.BookingId)
-            .ThenBy(v => v.Detail, StringComparer.Ordinal)
-            .ToList();
+        return new InvariantEvaluation(
+            violations
+                .OrderBy(v => v.Rule, StringComparer.Ordinal)
+                .ThenBy(v => v.BookingId)
+                .ThenBy(v => v.Detail, StringComparer.Ordinal)
+                .ToList(),
+            inconclusive
+                .OrderBy(v => v.Rule, StringComparer.Ordinal)
+                .ThenBy(v => v.BookingId)
+                .ThenBy(v => v.Reason, StringComparer.Ordinal)
+                .ToList());
     }
 
     // Đơn hủy thiếu lý do: outcome về TADSS không bao giờ gửi (đơn có quyết định); lịch sử khách gửi TADSS không đếm lần hủy đó (đơn có khách);
