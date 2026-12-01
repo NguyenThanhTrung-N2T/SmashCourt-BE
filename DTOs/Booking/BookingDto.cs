@@ -54,6 +54,9 @@ namespace SmashCourt_BE.DTOs.Booking
 
         //Refund
         public decimal? RefundAmount { get; set; }
+        // Tổng các khoản hoàn đang chờ nhân viên xác nhận (Refund PENDING): số tiền mặt nhân viên cần đưa khách; 0 khi không còn khoản chờ, null khi đơn chưa có hóa đơn / Payment.
+        // RefundAmount ở trên là tổng mọi khoản hoàn (kể cả đã hoàn xong)
+        public decimal? PendingRefundAmount { get; set; }
     }
 
     public class BookingCourtDto

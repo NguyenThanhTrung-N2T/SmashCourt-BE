@@ -2019,6 +2019,10 @@ namespace SmashCourt_BE.Services
             RefundAmount = b.Invoice?.Payments?
                 .SelectMany(p => p.Refunds ?? Enumerable.Empty<Refund>())
                 .Sum(r => (decimal?)r.Amount),
+            PendingRefundAmount = b.Invoice?.Payments?
+                .SelectMany(p => p.Refunds ?? Enumerable.Empty<Refund>())
+                .Where(r => r.Status == RefundStatus.PENDING)
+                .Sum(r => (decimal?)r.Amount),
             Courts = b.BookingCourts?.Select(bc => new BookingCourtDto
             {
                 CourtId = bc.CourtId,
@@ -2065,6 +2069,10 @@ namespace SmashCourt_BE.Services
             PaymentStatus = b.Invoice?.PaymentStatus.ToString() ?? "",
             RefundAmount = b.Invoice?.Payments?
                 .SelectMany(p => p.Refunds ?? Enumerable.Empty<Refund>())
+                .Sum(r => (decimal?)r.Amount),
+            PendingRefundAmount = b.Invoice?.Payments?
+                .SelectMany(p => p.Refunds ?? Enumerable.Empty<Refund>())
+                .Where(r => r.Status == RefundStatus.PENDING)
                 .Sum(r => (decimal?)r.Amount),
             Courts = b.BookingCourts?.Select(bc => new BookingCourtDto
             {

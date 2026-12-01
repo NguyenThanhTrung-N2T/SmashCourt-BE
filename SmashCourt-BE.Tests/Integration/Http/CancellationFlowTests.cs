@@ -389,6 +389,37 @@ public sealed class CancellationFlowTests(PostgreSqlIntegrationFixture database,
     }
 
     [Fact]
+    [Trait("Catalog", "BE-IT-33")]
+    public async Task MoneyArrivesAfterTheRefundWasConfirmed_PendingRefundAmountIsOnlyTheNewRefund()
+    {
+        // F1: màn "Chờ hoàn tiền" của nhân viên phải hiện số tiền mặt còn phải đưa (khoản mới), không phải tổng cả khoản đã hoàn xong
+        await EnsureCancelPoliciesAsync();
+        var order = await BookPendingAsync();
+        var oldLink = order.TransactionRef;
+        var newLink = await StartPaymentAsync(order.Customer, order.BookingId);
+        Assert.Equal(HttpStatusCode.OK, await IpnAsync(newLink.TransactionRef!, newLink.Amount));
+        var staff = await SeedStaffAsync(order.Court.BranchId);
+        await AssertApiStatusAsync(HttpStatusCode.OK, await StaffCancelAsync(staff, order.BookingId));
+        await AssertApiStatusAsync(HttpStatusCode.OK, await ConfirmRefundAsync(staff, order.BookingId));
+
+        var afterFirstRefund = await SendAsync((await CreateClientForAsync(staff)).GetAsync($"/api/bookings/details/{order.BookingId}"));
+        Assert.Equal(200_000m, afterFirstRefund.DataDecimal("refundAmount"));
+        Assert.Equal(0m, afterFirstRefund.DataDecimal("pendingRefundAmount"));
+
+        Assert.Equal(HttpStatusCode.OK, await IpnAsync(oldLink, order.Amount));
+
+        var staffView = await SendAsync((await CreateClientForAsync(staff)).GetAsync($"/api/bookings/details/{order.BookingId}"));
+        var customerView = await SendAsync((await CustomerClientAsync(order.Customer)).GetAsync($"/api/me/bookings/{order.BookingId}"));
+        foreach (var view in new[] { staffView, customerView })
+        {
+            Assert.Equal(HttpStatusCode.OK, view.Status);
+            Assert.Equal("CANCELLED_PENDING_REFUND", view.DataString("status"));
+            Assert.Equal(400_000m, view.DataDecimal("refundAmount"));
+            Assert.Equal(200_000m, view.DataDecimal("pendingRefundAmount"));
+        }
+    }
+
+    [Fact]
     [Trait("Catalog", "BE-IT-10")]
     public async Task ConfirmRefundTwice_SecondIsRejectedAndRefundsNothingMore()
     {
