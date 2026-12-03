@@ -64,6 +64,7 @@ public sealed class SmashCourtWebApplicationFactory : WebApplicationFactory<Prog
             ["TadssConfig__ApiKey"] = TadssApiKey,
             ["TadssConfig__EnableTadssDecision"] = "false",
             ["TadssConfig__TimeoutMs"] = TadssTimeoutMs.ToString(), // B6: ca timeout không chờ lâu (100 ms quá sát: lần gọi đầu bị JIT/kết nối nguội cắt oan)
+            ["TadssConfig__OverrideTimeoutMs"] = TadssTimeoutMs.ToString(), // P6-74: lệnh duyệt / từ chối cũng không chờ lâu trong test
             ["Hangfire__Enabled"] = "false"
         };
         // Bộ test gửi rất nhiều request nên mặc định không bị giới hạn tốc độ; test về rate limit tự hạ giới hạn bằng SetSetting (B1/D9)

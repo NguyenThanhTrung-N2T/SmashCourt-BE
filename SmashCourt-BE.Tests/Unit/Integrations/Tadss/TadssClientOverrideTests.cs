@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using SmashCourt_BE.Configurations;
 using SmashCourt_BE.Integrations.Tadss;
@@ -212,5 +213,80 @@ public class TadssClientOverrideTests
         var sut = ReplyingJson(Sample("override-response.approve.json"));
 
         Assert.Empty((await Approve(sut)).ErrorFields);
+    }
+
+    // ── Timeout riêng của lệnh duyệt / từ chối (P6-74) ─────────────────────
+    // Lần duyệt đầu tiên sau khi TADSS khởi động lại mất gần 1 giây (E2E-03, 03/12): với TimeoutMs (800 ms) Quản lý nhận 503
+    // dù TADSS đã ghi lần duyệt.
+
+    private static Sut NeverResponding(FakeTimeProvider time, int overrideTimeoutMs = 3000)
+    {
+        var settings = new TadssSettings
+        {
+            EnableTadssDecision = true, BaseUrl = "http://tadss.test:5296", ApiKey = "key", TimeoutMs = 800, OverrideTimeoutMs = overrideTimeoutMs,
+        };
+        var monitor = new Mock<IOptionsMonitor<TadssSettings>>();
+        monitor.Setup(x => x.CurrentValue).Returns(settings);
+        var handler = new FakeHttpMessageHandler(async (_, request) =>
+        {
+            await Task.Delay(Timeout.Infinite, request.Token);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        var logger = new ListLogger<TadssClient>();
+        var client = new TadssClient(
+            new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan }, monitor.Object, new HttpContextAccessor(), time, logger,
+            TadssCircuitFactory.Disabled());
+        return new Sut(client, handler, logger);
+    }
+
+    private static async Task WaitForRequestAsync(Sut sut)
+    {
+        for (var i = 0; i < 200 && sut.Handler.Requests.Count == 0; i++)
+            await Task.Delay(10);
+        Assert.Single(sut.Handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Override_WaitsOverrideTimeoutMs_NotTimeoutMs(bool approve)
+    {
+        var time = new FakeTimeProvider();
+        var sut = NeverResponding(time);
+
+        var call = approve ? Approve(sut) : Reject(sut);
+        await WaitForRequestAsync(sut);
+
+        // Quá TimeoutMs (800 ms) tới sát 3 giây: lệnh vẫn đang chờ
+        time.Advance(TimeSpan.FromMilliseconds(800));
+        await Task.Delay(50);
+        Assert.False(call.IsCompleted);
+        time.Advance(TimeSpan.FromMilliseconds(2199));
+        await Task.Delay(50);
+        Assert.False(call.IsCompleted);
+
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        var result = await call.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(TadssFailureKind.Timeout, result.FailureKind);
+        Assert.Single(sut.Handler.Requests); // lệnh duyệt không thử lại
+        Assert.Contains(sut.Logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("3000"));
+    }
+
+    [Fact]
+    public async Task Override_UsesConfiguredOverrideTimeoutMs()
+    {
+        var time = new FakeTimeProvider();
+        var sut = NeverResponding(time, overrideTimeoutMs: 1500);
+
+        var call = Approve(sut);
+        await WaitForRequestAsync(sut);
+
+        time.Advance(TimeSpan.FromMilliseconds(1499));
+        await Task.Delay(50);
+        Assert.False(call.IsCompleted);
+        time.Advance(TimeSpan.FromMilliseconds(1));
+
+        Assert.Equal(TadssFailureKind.Timeout, (await call.WaitAsync(TimeSpan.FromSeconds(10))).FailureKind);
     }
 }

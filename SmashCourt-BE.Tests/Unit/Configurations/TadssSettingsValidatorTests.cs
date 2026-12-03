@@ -129,6 +129,39 @@ public class TadssSettingsValidatorTests
         Assert.True(result.Succeeded, result.FailureMessage);
     }
 
+    // P6-74: timeout riêng của lệnh duyệt / từ chối
+    [Theory]
+    [InlineData(99)]
+    [InlineData(10001)]
+    [InlineData(0)]
+    public void Validate_WhenOverrideTimeoutOutOfRange_Fails(int timeoutMs)
+    {
+        var result = _validator.Validate(null, new TadssSettings { OverrideTimeoutMs = timeoutMs });
+
+        Assert.True(result.Failed);
+        Assert.Contains("OverrideTimeoutMs", result.FailureMessage);
+    }
+
+    [Theory]
+    [InlineData(100)]
+    [InlineData(3000)]
+    [InlineData(10000)]
+    public void Validate_WhenOverrideTimeoutInRange_IsValid(int timeoutMs)
+    {
+        var result = _validator.Validate(null, new TadssSettings { OverrideTimeoutMs = timeoutMs });
+
+        Assert.True(result.Succeeded, result.FailureMessage);
+    }
+
+    [Fact]
+    public void OverrideTimeoutDefault_IsThreeSecondsAndLongerThanEvaluateTimeout()
+    {
+        var settings = new TadssSettings();
+
+        Assert.Equal(3000, settings.OverrideTimeoutMs);
+        Assert.True(settings.OverrideTimeoutMs > settings.TimeoutMs);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(61)]

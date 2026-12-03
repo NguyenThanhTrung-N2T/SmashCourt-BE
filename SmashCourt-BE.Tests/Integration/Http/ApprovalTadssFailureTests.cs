@@ -77,6 +77,30 @@ public sealed class ApprovalTadssFailureTests(PostgreSqlIntegrationFixture datab
         Assert.All(requests, r => Assert.Equal($"{pending.DecisionId}:APPROVE", r.RequestMessage!.Headers!["X-Idempotency-Key"].Single()));
     }
 
+    // P6-74 (E2E-03, 03/12): lần duyệt đầu sau khi TADSS khởi động lại chậm hơn TimeoutMs của lúc đặt sân; lệnh duyệt chờ theo
+    // OverrideTimeoutMs nên Quản lý nhận kết quả thay vì 503
+    [Fact]
+    [Trait("Catalog", "BE-IT-14")]
+    public async Task OverrideSlowerThanTimeoutMs_ButWithinOverrideTimeoutMs_Succeeds()
+    {
+        var tadss = await GetTadssAsync();
+        using var _ = await UseTadssAsync(SmashCourtWebApplicationFactory.TadssTimeoutMs, overrideTimeoutMs: 5_000);
+        var pending = await CreatePendingApprovalAsync(tadss);
+        var manager = await SeedManagerAsync(pending.Court.BranchId);
+        tadss.ReplyOverride(pending.DecisionId, "APPROVE", manager.Id.ToString(), Reason, 0.3m, 60_000m,
+            delay: TimeSpan.FromMilliseconds(3 * SmashCourtWebApplicationFactory.TadssTimeoutMs));
+        var client = await CreateClientForAsync(manager);
+
+        var result = await ApproveAsync(client, pending.BookingId, 0.3m);
+
+        Assert.Equal("SUCCESS", result.Code);
+        var booking = await ReadApprovalBookingAsync(pending.BookingId);
+        Assert.Equal(BookingStatus.PENDING, booking.Status);
+        Assert.NotNull(booking.Invoice);
+        Assert.Equal(DepositSource.MANAGER, booking.Invoice.DepositSource);
+        Assert.Single(await tadss.WaitForOverridesAsync(pending.DecisionId, 1)); // không thử lại
+    }
+
     [Fact]
     [Trait("Catalog", "BE-IT-14")]
     public async Task TadssUnauthorized_IsLoggedAsError()

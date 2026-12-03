@@ -15,6 +15,9 @@ public class TadssSettingsValidator : IValidateOptions<TadssSettings>
         if (options.TimeoutMs is < 100 or > 5000)
             errors.Add($"{TadssSettings.SectionName}:TimeoutMs phải trong khoảng 100…5000 (hiện {options.TimeoutMs}).");
 
+        if (options.OverrideTimeoutMs is < 100 or > 10000)
+            errors.Add($"{TadssSettings.SectionName}:OverrideTimeoutMs phải trong khoảng 100…10000 (hiện {options.OverrideTimeoutMs}).");
+
         if (options.ApprovedPaymentWindowMinutes is < 1 or > 60)
             errors.Add($"{TadssSettings.SectionName}:ApprovedPaymentWindowMinutes phải trong khoảng 1…60 (hiện {options.ApprovedPaymentWindowMinutes}).");
 

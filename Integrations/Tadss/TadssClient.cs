@@ -13,7 +13,7 @@ namespace SmashCourt_BE.Integrations.Tadss;
 /// <see cref="ITadssCircuit"/> (P6-57, bật bằng <c>TadssConfig:CircuitEnabled</c>): mạch mở thì trả <see cref="TadssFailureKind.CircuitOpen"/>
 /// ngay, không gọi TADSS; đơn thử chỉ gọi một lần; mạch vừa mở trong lúc đơn đang chờ thì bỏ lần thử lại.
 /// Cấu hình (BaseUrl, ApiKey, TimeoutMs) đọc từ <see cref="IOptionsMonitor{TOptions}"/> ở mỗi lần gọi; riêng lệnh gửi outcome
-/// dùng timeout cố định <see cref="OutcomeTimeout"/> (P6-26).
+/// dùng timeout cố định <see cref="OutcomeTimeout"/> (P6-26), lệnh duyệt / từ chối dùng <see cref="TadssSettings.OverrideTimeoutMs"/> (P6-74).
 /// Không bao giờ ghi khóa API hay body request vào log.
 /// </summary>
 public class TadssClient : ITadssClient
@@ -79,8 +79,9 @@ public class TadssClient : ITadssClient
     public Task<TadssCallResult<TadssOverrideResponseDto>> OverrideAsync(
         Guid decisionId, TadssOverrideRequestDto request, string actorId, CancellationToken cancellationToken = default)
     {
+        // Timeout riêng của lệnh duyệt / từ chối (P6-74), đọc ở mỗi lần gọi như TimeoutMs
         var call = new TadssCall("Override", HttpMethod.Post, $"{DecisionsPath}/{decisionId}/override", request,
-            $"{decisionId}:{request.Action}", actorId);
+            $"{decisionId}:{request.Action}", actorId, TimeSpan.FromMilliseconds(_settings.CurrentValue.OverrideTimeoutMs));
         return SendAsync<TadssOverrideResponseDto>(
             call, allowRetry: false, result => CheckOverrideResult(result, decisionId, request.Action), cancellationToken);
     }

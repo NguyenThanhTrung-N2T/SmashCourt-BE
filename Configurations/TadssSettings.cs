@@ -14,6 +14,11 @@ public class TadssSettings
     public string ApiKey { get; set; } = string.Empty;
     /// <summary>Thời gian chờ tối đa cho mỗi lần gọi TADSS (ms).</summary>
     public int TimeoutMs { get; set; } = 800;
+    /// <summary>
+    /// Thời gian chờ tối đa của lệnh duyệt / từ chối gửi TADSS (ms; P6-74). Tách khỏi <see cref="TimeoutMs"/> (ngân sách lúc đặt sân):
+    /// Quản lý chờ được vài giây, còn lần duyệt đầu tiên sau khi TADSS khởi động lại mất gần 1 giây (TADSS chỉ làm nóng đường đánh giá).
+    /// </summary>
+    public int OverrideTimeoutMs { get; set; } = 3000;
     /// <summary>Hạn thanh toán cọc sau khi Manager duyệt (phút).</summary>
     public int ApprovedPaymentWindowMinutes { get; set; } = 15;
     /// <summary>Mã IANA gửi cho TADSS làm <c>branchTimeZone</c>.</summary>

@@ -24,6 +24,7 @@ public abstract class OnlineBookingTestBase(PostgreSqlIntegrationFixture databas
     protected const string OnlinePath = "/api/bookings/online";
     protected const string EnableKey = "TadssConfig:EnableTadssDecision";
     protected const string TimeoutKey = "TadssConfig:TimeoutMs";
+    protected const string OverrideTimeoutKey = "TadssConfig:OverrideTimeoutMs";
 
     /// <summary>Sân đặt được: chi nhánh, loại sân và giá theo giờ riêng của test.</summary>
     protected sealed record BookableCourt(Guid BranchId, Guid CourtTypeId, Guid CourtId, string CourtName, decimal PricePerHour);
@@ -53,17 +54,23 @@ public abstract class OnlineBookingTestBase(PostgreSqlIntegrationFixture databas
     /// </summary>
     protected const int AnsweringTadssTimeoutMs = 2_000;
 
-    /// <summary>Bật cờ TADSS (và đổi TimeoutMs) trong phạm vi một test, rồi trả về mặc định của host.</summary>
-    protected async Task<IDisposable> UseTadssAsync(int? timeoutMs = AnsweringTadssTimeoutMs)
+    /// <summary>
+    /// Bật cờ TADSS (và đổi TimeoutMs) trong phạm vi một test, rồi trả về mặc định của host. Timeout của lệnh duyệt / từ chối
+    /// (<c>OverrideTimeoutMs</c>, P6-74) theo <paramref name="overrideTimeoutMs"/>, không truyền thì bằng <paramref name="timeoutMs"/>.
+    /// </summary>
+    protected async Task<IDisposable> UseTadssAsync(int? timeoutMs = AnsweringTadssTimeoutMs, int? overrideTimeoutMs = null)
     {
         var factory = await GetFactoryAsync();
         factory.SetSetting(EnableKey, "true");
         if (timeoutMs != null)
             factory.SetSetting(TimeoutKey, timeoutMs.Value.ToString());
+        if ((overrideTimeoutMs ?? timeoutMs) is { } overrideMs)
+            factory.SetSetting(OverrideTimeoutKey, overrideMs.ToString());
         return new Restore(() =>
         {
             factory.SetSetting(EnableKey, null);
             factory.SetSetting(TimeoutKey, null);
+            factory.SetSetting(OverrideTimeoutKey, null);
         });
     }
 
