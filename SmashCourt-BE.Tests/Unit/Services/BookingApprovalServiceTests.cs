@@ -44,6 +44,8 @@ public class BookingApprovalServiceTests
         public TadssCallResult<TadssOverrideResponseDto> OverrideResult { get; set; }
         public TadssCallResult<TadssDecisionDetailDto>? DetailResult { get; set; }
         public TimeSpan TadssDelay { get; set; } = TimeSpan.Zero;
+        /// <summary>Người khác / job đổi đơn trong lúc BE chờ TADSS trả lời</summary>
+        public Action<Booking>? WhileTadssAnswers { get; set; }
         public List<BookingApprovalResolvedNotificationDto> Resolved { get; } = [];
         public List<Guid?> ResolvedCustomers { get; } = [];
         public List<PendingApprovalQueueChangedNotificationDto> QueueChanges { get; } = [];
@@ -66,6 +68,7 @@ public class BookingApprovalServiceTests
                     OverrideActors.Add(actor);
                     OverrideTokens.Add(token);
                     Builder.Time.Advance(TadssDelay);
+                    WhileTadssAnswers?.Invoke(State);
                     return OverrideResult;
                 });
             b.Tadss.Setup(x => x.GetDecisionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -683,6 +686,127 @@ public class BookingApprovalServiceTests
         scenario.VerifyNothingAnnounced();
         scenario.Builder.Tadss.Verify(x => x.GetDecisionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Equal(BookingStatus.PENDING_APPROVAL, scenario.State.Status);
+    }
+
+    // TADSS không trả lời kịp trong lúc đơn đã đổi (Quản lý khác duyệt xong, hết hạn duyệt, khách hủy): 409 theo trạng thái đọc lại thay vì 503
+    private static void ChangeWhileTadssAnswers(Booking booking, string change)
+    {
+        switch (change)
+        {
+            case "approved":
+                booking.Status = BookingStatus.PENDING;
+                booking.ApprovalResult = ApprovalResult.APPROVED;
+                booking.ApprovalResolvedAt = Now;
+                break;
+            case "rejected":
+                booking.Status = BookingStatus.CANCELLED;
+                booking.ApprovalResult = ApprovalResult.REJECTED;
+                booking.ApprovalResolvedAt = Now;
+                booking.CancelReason = BookingCancelReason.APPROVAL_REJECTED;
+                break;
+            case "deadline-passed":
+                booking.ApprovalExpiresAt = Now;
+                break;
+            case "expiry-job":
+                booking.Status = BookingStatus.CANCELLED;
+                booking.CancelReason = BookingCancelReason.APPROVAL_EXPIRED;
+                break;
+            case "customer-cancelled":
+                booking.Status = BookingStatus.CANCELLED;
+                booking.CancelReason = BookingCancelReason.CUSTOMER_CANCELLED;
+                break;
+        }
+    }
+
+    public static TheoryData<int?, TadssFailureKind, string, string> UnavailableWhileTheBookingChanges => new()
+    {
+        { null, TadssFailureKind.Timeout, "approved", ErrorCodes.ApprovalAlreadyResolved },
+        { null, TadssFailureKind.Timeout, "rejected", ErrorCodes.ApprovalAlreadyResolved },
+        { null, TadssFailureKind.Timeout, "deadline-passed", ErrorCodes.ApprovalExpired },
+        { null, TadssFailureKind.Timeout, "expiry-job", ErrorCodes.ApprovalExpired },
+        { null, TadssFailureKind.Timeout, "customer-cancelled", ErrorCodes.BookingNotPendingApproval },
+        { null, TadssFailureKind.Network, "approved", ErrorCodes.ApprovalAlreadyResolved },
+        { null, TadssFailureKind.CircuitOpen, "approved", ErrorCodes.ApprovalAlreadyResolved },
+        { 503, TadssFailureKind.Http, "approved", ErrorCodes.ApprovalAlreadyResolved },
+        { 429, TadssFailureKind.Http, "deadline-passed", ErrorCodes.ApprovalExpired },
+        { 401, TadssFailureKind.Http, "approved", ErrorCodes.ApprovalAlreadyResolved },
+        { 404, TadssFailureKind.Http, "customer-cancelled", ErrorCodes.BookingNotPendingApproval },
+        { 200, TadssFailureKind.InvalidResponse, "rejected", ErrorCodes.ApprovalAlreadyResolved }
+    };
+
+    [Theory]
+    [MemberData(nameof(UnavailableWhileTheBookingChanges))]
+    [Trait("Catalog", "BE-IT-15")]
+    public async Task TadssUnavailable_WhileTheBookingChanged_Is409FromTheReloadedBooking(
+        int? status, TadssFailureKind kind, string change, string expectedCode)
+    {
+        var scenario = new Scenario { OverrideResult = Failure(status, kind: kind) };
+        scenario.WhileTadssAnswers = booking => ChangeWhileTadssAnswers(booking, change);
+
+        (await Assert.ThrowsAsync<AppException>(() => scenario.ApproveAsync())).ShouldBeAppException(409, expectedCode);
+
+        scenario.VerifyNoWrite();
+        scenario.VerifyNothingAnnounced();
+        scenario.Builder.UnitOfWork.Verify(x => x.ClearChangeTracker(), Times.Once);
+        scenario.Builder.BookingRepository.Verify(x => x.GetByIdWithDetailsAsync(scenario.State.Id), Times.Exactly(2));
+        scenario.Builder.Tadss.Verify(x => x.GetDecisionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Single(scenario.OverrideRequests); // không tự thử lại
+        Assert.Contains(scenario.Builder.Logger.Entries, e => e.Level == LogLevel.Warning
+            && e.Message.Contains(DecisionId.ToString()) && e.Message.Contains(expectedCode));
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-15")]
+    public async Task RejectTimesOut_WhileAnotherManagerApproved_Is409AlreadyResolved()
+    {
+        var scenario = new Scenario { OverrideResult = Failure(null, kind: TadssFailureKind.Timeout) };
+        scenario.WhileTadssAnswers = booking => ChangeWhileTadssAnswers(booking, "approved");
+
+        (await Assert.ThrowsAsync<AppException>(() => scenario.RejectAsync()))
+            .ShouldBeAppException(409, ErrorCodes.ApprovalAlreadyResolved);
+        scenario.VerifyNoWrite();
+        scenario.VerifyNothingAnnounced();
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-14")]
+    public async Task TadssTimeout_BookingStillWaiting_Is503AfterReReading()
+    {
+        var scenario = new Scenario { OverrideResult = Failure(null, kind: TadssFailureKind.Timeout) };
+
+        (await Assert.ThrowsAsync<AppException>(() => scenario.ApproveAsync()))
+            .ShouldBeAppException(503, ErrorCodes.TadssUnavailable);
+        scenario.Builder.UnitOfWork.Verify(x => x.ClearChangeTracker(), Times.Once);
+        scenario.Builder.BookingRepository.Verify(x => x.GetByIdWithDetailsAsync(scenario.State.Id), Times.Exactly(2));
+        Assert.Equal(BookingStatus.PENDING_APPROVAL, scenario.State.Status);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-14")]
+    public async Task TadssTimeout_BookingGoneOnReRead_Is503()
+    {
+        var scenario = new Scenario { OverrideResult = Failure(null, kind: TadssFailureKind.Timeout) };
+        scenario.WhileTadssAnswers = _ => scenario.Missing = true;
+
+        (await Assert.ThrowsAsync<AppException>(() => scenario.ApproveAsync()))
+            .ShouldBeAppException(503, ErrorCodes.TadssUnavailable);
+    }
+
+    // Lỗi khác 503 đã là kết luận cuối (409 của TADSS, lỗi lập trình): không đọc lại đơn, giữ đúng mã cũ
+    [Theory]
+    [InlineData(409, "NOT_PENDING_APPROVAL", 409, ErrorCodes.BookingNotPendingApproval)]
+    [InlineData(409, "APPROVAL_EXPIRED", 409, ErrorCodes.ApprovalExpired)]
+    [InlineData(400, "MISSING_HEADER", 500, ErrorCodes.InternalError)]
+    [Trait("Catalog", "BE-IT-14")]
+    public async Task OtherTadssFailures_WhileTheBookingChanged_KeepTheirCode_WithoutReReading(
+        int status, string code, int expectedStatus, string expectedCode)
+    {
+        var scenario = new Scenario { OverrideResult = Failure(status, code) };
+        scenario.WhileTadssAnswers = booking => ChangeWhileTadssAnswers(booking, "approved");
+
+        (await Assert.ThrowsAsync<AppException>(() => scenario.ApproveAsync())).ShouldBeAppException(expectedStatus, expectedCode);
+        scenario.Builder.UnitOfWork.Verify(x => x.ClearChangeTracker(), Times.Never);
+        scenario.Builder.BookingRepository.Verify(x => x.GetByIdWithDetailsAsync(scenario.State.Id), Times.Once);
     }
 
     [Fact]

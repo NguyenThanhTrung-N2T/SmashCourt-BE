@@ -187,6 +187,9 @@ public class BookingApprovalService : IBookingApprovalService
                 failure.LogMessage, booking.Id, decisionId);
             if (failure.SyncStoredOverride)
                 await SyncStoredOverrideAsync(booking, decisionId);
+            if (failure.Error.ErrorCode == ErrorCodes.TadssUnavailable
+                && await ConflictAfterUnavailableAsync(booking.Id, decisionId) is { } conflict)
+                throw conflict;
             throw failure.Error;
         }
 
@@ -292,6 +295,21 @@ public class BookingApprovalService : IBookingApprovalService
             decisionId, bookingId, current?.Status);
         return (current == null ? null : ApprovalConflictResolver.Resolve(current, UtcNow()))
                ?? ApprovalConflictResolver.Conflict(ErrorCodes.ApprovalAlreadyResolved);
+    }
+
+    // TADSS không trả lời được trong lúc đơn đã đổi (Quản lý khác vừa duyệt, hết hạn duyệt, khách hủy): "thử lại" là sai,
+    // báo 409 theo trạng thái đọc lại. Null khi đơn vẫn chờ duyệt (hoặc không đọc được) để giữ 503
+    private async Task<AppException?> ConflictAfterUnavailableAsync(Guid bookingId, Guid decisionId)
+    {
+        _unitOfWork.ClearChangeTracker();
+        var current = await _bookingRepo.GetByIdWithDetailsAsync(bookingId);
+        if (current == null || ApprovalConflictResolver.Resolve(current, UtcNow()) is not { } conflict)
+            return null;
+
+        _logger.LogWarning(
+            "TADSS không trả lời được quyết định {DecisionId} nhưng booking {BookingId} đã đổi trong lúc chờ (trạng thái {Status}); trả {ErrorCode}",
+            decisionId, bookingId, current.Status, conflict.ErrorCode);
+        return conflict;
     }
 
     // ────────────────────────────────────────────────────────────────────────────

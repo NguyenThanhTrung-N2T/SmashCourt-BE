@@ -191,6 +191,57 @@ public sealed class ApprovalConcurrencyTests(PostgreSqlIntegrationFixture databa
         Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains(pending.DecisionId.ToString()));
     }
 
+    // TADSS không trả lời kịp hạn chờ của lệnh duyệt trong lúc đơn đã đổi: Quản lý nhận 409 theo trạng thái mới, không phải 503 "thử lại"
+    [Theory]
+    [MemberData(nameof(ChangesDuringTheCall))]
+    [Trait("Catalog", "BE-IT-15")]
+    public async Task BookingChangesWhileTadssTimesOut_Is409_Not503(string change, string code)
+    {
+        var tadss = await GetTadssAsync();
+        using var _ = await UseTadssAsync(overrideTimeoutMs: 1_500);
+        var pending = await CreatePendingApprovalAsync(tadss);
+        var manager = await SeedManagerAsync(pending.Court.BranchId);
+        tadss.ReplyOverride(pending.DecisionId, "APPROVE", manager.Id.ToString(), Reason, 0.3m, 60_000m, delay: TimeSpan.FromSeconds(3));
+        var factory = await GetFactoryAsync();
+
+        var approving = ApproveAsync(await CreateClientForAsync(manager), pending.BookingId, 0.3m);
+        await Task.Delay(300); // request đang chờ TADSS
+        await WithDbAsync(db => change switch
+        {
+            "cancelled" => db.Bookings.Where(b => b.Id == pending.BookingId).ExecuteUpdateAsync(s => s
+                .SetProperty(b => b.Status, BookingStatus.CANCELLED)
+                .SetProperty(b => b.CancelReason, BookingCancelReason.CUSTOMER_CANCELLED)
+                .SetProperty(b => b.CancelSource, CancelSourceEnum.CUSTOMER)
+                .SetProperty(b => b.CancelledAt, DateTime.UtcNow)),
+            "expired" => db.Bookings.Where(b => b.Id == pending.BookingId).ExecuteUpdateAsync(s => s
+                .SetProperty(b => b.ApprovalExpiresAt, DateTime.UtcNow.AddSeconds(-1))),
+            _ => db.Bookings.Where(b => b.Id == pending.BookingId).ExecuteUpdateAsync(s => s
+                .SetProperty(b => b.Status, BookingStatus.PENDING)
+                .SetProperty(b => b.ApprovalResult, ApprovalResult.APPROVED)
+                .SetProperty(b => b.ApprovalResolvedAt, DateTime.UtcNow))
+        });
+        if (change == "cancelled")
+        {
+            // Phần còn lại của lệnh hủy thật: nhả sân và slot lock (SC6-3)
+            await WithDbAsync(async db =>
+            {
+                await new BookingRepository(db).UpdateCourtActiveStatusAsync(pending.BookingId, false);
+                await new SlotLockRepository(db).DeleteByBookingIdAsync(pending.BookingId);
+                return true;
+            });
+        }
+        var call = await approving;
+
+        await AssertApiStatusAsync(HttpStatusCode.Conflict, call);
+        Assert.Equal(code, call.Code);
+        var booking = await ReadApprovalBookingAsync(pending.BookingId);
+        Assert.Null(booking.Invoice!.DepositSource);
+        Assert.Empty(booking.Invoice.Payments);
+        Assert.Single(await tadss.WaitForOverridesAsync(pending.DecisionId, 1)); // không tự thử lại
+        Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Warning
+            && e.Message.Contains(pending.DecisionId.ToString()) && e.Message.Contains(code));
+    }
+
     [Fact]
     [Trait("Catalog", "BE-IT-15")]
     public async Task ApproveRightBeforeTheDeadline_TadssSlow_Is409Expired_EvenThoughTadssSaid200()
