@@ -132,11 +132,6 @@ services:
       Tadss__Strategies__Default__OffPeakDiscountRate: "0.3"
       Tadss__Strategies__Default__OffPeakDiscountTiers__0: STANDARD
       Tadss__Strategies__Default__OffPeakDiscountTiers__1: SILVER
-      # Epic 6D đợt A (P6-65): bật bộ máy chính sách dạng dữ liệu. Quyết định VND đi qua file chính sách đi kèm image (/app/policies, tương đương
-      # DefaultDecisionStrategy 2.2.0 với đúng cấu hình phía trên), đơn khác VND định tuyến sang strategy C#; mỗi quyết định ghi policy_set_id.
-      # Đọc lúc khởi động: đổi cờ phải tạo lại container. Bộ chính sách sai thì TADSS không khởi động (cd.sh tự quay về bản trước).
-      # Image trước Epic 6D bỏ qua khóa này. Muốn quay về đường C# mà giữ image mới: đặt "false" rồi tạo lại container tadss
-      Tadss__Policies__Enabled: "true"
       Tadss__Security__ApiKeys__0__ClientId: smashcourt-be
       Tadss__Security__ApiKeys__0__KeySha256: ${TADSS_API_KEY_SHA256:?}
       Tadss__Telemetry__Enabled: "true"
