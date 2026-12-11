@@ -117,8 +117,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: Host=postgres;Database=tadss;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
-      # Database trên máy nên cho tự migrate; compose gốc của TADSS vẫn "false" (không bao giờ tự migrate Neon, D-05)
-      Tadss__Database__ApplyMigrationsOnStartup: "true"
+      # Tạm tắt tự migrate trong lúc deploy hai bước: mã mới lên trước trên schema cũ, migration gỡ schema áp tay sau khi đã pg_dump
+      # (TADSS-Runtime/spec/PHASE6_PLAN_6D-C_RISK_STRATEGY.md Mục 9). Xong bước 2 trả về "true" (database trên máy được tự migrate)
+      Tadss__Database__ApplyMigrationsOnStartup: "false"
       Tadss__Cache__RedisConnectionString: redis:6379
       # P6-58: tắt cache quyết định của hai strategy quy tắc. Khóa cache chứa mã đơn nên không bao giờ trúng, mà mỗi quyết định vẫn tốn hai
       # lệnh Redis nằm ngoài ngân sách 500 ms. Cơ chế cache giữ trong mã, stack đánh giá của TADSS vẫn bật; muốn bật lại thì bỏ hai dòng này
