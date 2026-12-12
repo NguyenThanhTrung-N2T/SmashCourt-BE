@@ -180,6 +180,29 @@ public sealed class OnlineBookingTadssFailureTests(PostgreSqlIntegrationFixture 
 
     [Fact]
     [Trait("Catalog", "BE-IT-04")]
+    [Trait("Catalog", "CT-05")]
+    public async Task TadssWithoutTheV3Route_Answers404_NotRetried_LoggedAsWarning_ThenFullPayment()
+    {
+        // TADSS lệch phiên bản contract (route lạ ⇒ 404 problem+json): khách vẫn đặt được với cọc 100 %, log cảnh báo để vận hành thấy
+        var tadss = await GetTadssAsync();
+        using var _ = await UseTadssAsync();
+        tadss.Reply(404, """{"type":"about:blank","title":"Not Found","status":404,"code":"NOT_FOUND","traceId":"t-1"}""");
+        var factory = await GetFactoryAsync();
+
+        var call = await BookExpectingFullPaymentAsync(await SeedCourtAsync(200_000m));
+
+        Assert.Single(await tadss.WaitForEvaluationsAsync(call.BookingId, 1));
+        await Task.Delay(300);
+        Assert.Single(tadss.EvaluationsFor(call.BookingId));
+        Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Warning
+                                                   && e.Category.EndsWith(".TadssClient", StringComparison.Ordinal)
+                                                   && e.Message.Contains("HTTP 404"));
+        Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains(call.BookingId.ToString())
+                                                   && e.Message.Contains("HTTP 404"));
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-04")]
     public async Task MalformedResponse_IsNotRetried_ThenFullPayment()
     {
         var tadss = await GetTadssAsync();

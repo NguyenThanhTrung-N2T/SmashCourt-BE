@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tadss.local/schemas/v2/outcome-response.schema.json",
-  "title": "OutcomeResponse v2",
-  "description": "Response 200 của POST /api/v2/decisions/{decisionId}/outcome — INTEGRATION_SPEC §3.7; reportedAt là thời điểm TADSS ghi nhận (UTC).",
+  "$id": "https://tadss.local/schemas/v3/outcome-response.schema.json",
+  "title": "OutcomeResponse v3",
+  "description": "Response 200 của POST /api/v3/decisions/{decisionId}/outcome — INTEGRATION_SPEC §3.7; reportedAt là thời điểm TADSS ghi nhận (UTC).",
   "type": "object",
   "additionalProperties": false,
   "required": ["decisionId", "outcome", "occurredAt", "reportedAt"],

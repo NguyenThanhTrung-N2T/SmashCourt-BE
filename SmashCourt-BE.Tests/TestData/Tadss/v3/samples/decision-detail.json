@@ -19,7 +19,14 @@
       "isGuest": false,
       "tier": "GOLD",
       "memberSince": "2025-03-14T08:00:00+07:00",
-      "history": { "completedCount": 12, "noShowCount": 1, "cancelledCount": 2, "lateCancelledCount": 1, "paymentExpiredCount": 0, "lastCompletedAt": "2026-11-02T20:00:00+07:00" }
+      "history": {
+        "completedCount": 12, "noShowCount": 1, "cancelledCount": 2, "lateCancelledCount": 1, "paymentExpiredCount": 0, "lastCompletedAt": "2026-11-02T20:00:00+07:00",
+        "events": [
+          { "type": "COMPLETED", "occurredAt": "2026-11-02T20:00:00+07:00" },
+          { "type": "LATE_CANCELLED", "occurredAt": "2026-10-28T10:30:00.123456+07:00" },
+          { "type": "NO_SHOW", "occurredAt": "2026-10-20T21:00:00+07:00" }
+        ]
+      }
     },
     "totalPrice": 228000,
     "currency": "VND",
@@ -35,7 +42,8 @@
     "reasonCode": "HIGH_VALUE_REVIEW",
     "reasons": ["Đơn có giá trị cao, cần Manager xem xét mức cọc."],
     "recommendations": [{ "type": "REQUIRE_APPROVAL", "description": "Manager duyệt kèm mức cọc." }],
-    "approvalExpiresAt": "2026-11-18T14:15:00+07:00"
+    "approvalExpiresAt": "2026-11-18T14:15:00+07:00",
+    "riskAssessment": null
   },
   "execution": {
     "strategyName": "DefaultDecisionStrategy",

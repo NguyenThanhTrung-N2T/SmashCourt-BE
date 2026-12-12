@@ -7,7 +7,7 @@ using WireMock.Server;
 namespace SmashCourt_BE.Tests.Integration.Invariants.Staging;
 
 /// <summary>
-/// SC6-5 (plan 6A-6 Task 11): phân loại phản hồi của <c>GET /api/v2/decisions/{id}</c> trên TADSS giả (WireMock). Chỉ 404 problem+json
+/// SC6-5 (plan 6A-6 Task 11): phân loại phản hồi của <c>GET /api/v3/decisions/{id}</c> trên TADSS giả (WireMock). Chỉ 404 problem+json
 /// <c>DECISION_NOT_FOUND</c> là vi phạm; mọi lỗi khác không bao giờ được tính là đạt; tối đa 8 request đồng thời.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -30,7 +30,7 @@ public sealed class TadssDecisionProbeTests : IDisposable
             response = response.WithHeader("Content-Type", contentType);
         if (delay != null)
             response = response.WithDelay(delay.Value);
-        _tadss.Given(Request.Create().WithPath($"/api/v2/decisions/{decisionId}").UsingGet()).RespondWith(response);
+        _tadss.Given(Request.Create().WithPath($"/api/v3/decisions/{decisionId}").UsingGet()).RespondWith(response);
     }
 
     private static string Problem(string code) =>

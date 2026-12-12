@@ -67,7 +67,7 @@ public sealed partial class OnlineBookingBranchTests(PostgreSqlIntegrationFixtur
         var slotLock = Assert.Single(await ReadLocksAsync(call.BookingId));
         Assert.Equal(invoice.ExpiresAt, slotLock.ExpiresAt);
 
-        // Request gửi TADSS hợp lệ schema v2 và mang đúng booking
+        // Request gửi TADSS hợp lệ schema v3 và mang đúng booking
         var request = Assert.Single(await tadss.WaitForEvaluationsAsync(call.BookingId, 1));
         AssertSchemaValid(request);
         using var body = JsonDocument.Parse(request.RequestMessage?.Body ?? "{}");

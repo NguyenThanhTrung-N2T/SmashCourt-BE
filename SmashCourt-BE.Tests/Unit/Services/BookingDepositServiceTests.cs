@@ -87,7 +87,7 @@ public class BookingDepositServiceTests
 
         await service.EvaluateAsync(BookingId);
 
-        var expected = TadssDecisionRequestMapper.Map(snapshot, new CustomerHistorySummary(0, 0, 0, 0, 0, null), _settings);
+        var expected = TadssDecisionRequestMapper.Map(snapshot, new CustomerHistorySummary(0, 0, 0, 0, 0, null, []), _settings);
         _client.Verify(x => x.EvaluateAsync(
             It.Is<TadssDecisionRequestDto>(r => Json(r) == Json(expected)), BookingId, It.IsAny<CancellationToken>()), Times.Once);
         _client.VerifyNoOtherCalls();
@@ -150,9 +150,9 @@ public class BookingDepositServiceTests
         var entries = new[]
         {
             // hủy hết hạn thanh toán 1 phút trước khi đơn được tạo thì tính, 1 phút sau thì không
-            new CustomerHistoryEntry(BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED, CreatedAt.AddMinutes(-1), null, null, false, null),
-            new CustomerHistoryEntry(BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED, CreatedAt.AddMinutes(1), null, null, false, null),
-            new CustomerHistoryEntry(BookingStatus.COMPLETED, null, null, new DateOnly(2026, 11, 1), new TimeOnly(20, 0), false, null)
+            new CustomerHistoryEntry(Guid.NewGuid(), BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED, CreatedAt.AddMinutes(-1), null, null, false, null),
+            new CustomerHistoryEntry(Guid.NewGuid(), BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED, CreatedAt.AddMinutes(1), null, null, false, null),
+            new CustomerHistoryEntry(Guid.NewGuid(), BookingStatus.COMPLETED, null, null, new DateOnly(2026, 11, 1), new TimeOnly(20, 0), false, null)
         };
         var service = CreateService(Snapshot(), entries);
         var sent = new List<TadssDecisionRequestDto>();

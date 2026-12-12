@@ -60,7 +60,7 @@ public sealed class HttpTestHostFixture : IAsyncLifetime
     // Lần gọi HTTP đầu tiên (JIT, kết nối, bộ tuần tự hóa) chậm hơn TimeoutMs của host test; làm nóng một lần để test không bị cắt oan
     private async Task WarmUpTadssClientAsync(SmashCourtWebApplicationFactory factory)
     {
-        _tadss!.Given(WireMock.RequestBuilders.Request.Create().WithPath("/api/v2/decisions").UsingPost())
+        _tadss!.Given(WireMock.RequestBuilders.Request.Create().WithPath("/api/v3/decisions").UsingPost())
             .RespondWith(WireMock.ResponseBuilders.Response.Create().WithStatusCode(500));
         factory.SetSetting("TadssConfig:EnableTadssDecision", "true");
         try

@@ -12,12 +12,12 @@ using WireMock.Util;
 namespace SmashCourt_BE.Tests.Integration.Http;
 
 /// <summary>
-/// Kịch bản của TADSS giả (WireMock) cho <c>POST /api/v2/decisions</c> (CT-04). Response dựng từ payload mẫu đã kiểm theo JSON schema v2
-/// (<c>TestData/Tadss/v2/samples</c>), chỉ thay <c>reservationId</c>/<c>decisionId</c> theo booking đang test để giữ đúng hình dạng mẫu.
+/// Kịch bản của TADSS giả (WireMock) cho <c>POST /api/v3/decisions</c> (CT-04). Response dựng từ payload mẫu đã kiểm theo JSON schema v3
+/// (<c>TestData/Tadss/v3/samples</c>), chỉ thay <c>reservationId</c>/<c>decisionId</c> theo booking đang test để giữ đúng hình dạng mẫu.
 /// </summary>
 public sealed class TadssStub(WireMockServer server)
 {
-    public const string DecisionsPath = "/api/v2/decisions";
+    public const string DecisionsPath = "/api/v3/decisions";
 
     /// <summary>Xóa mọi kịch bản và lịch sử request (gọi đầu mỗi test dùng TADSS giả).</summary>
     public void Reset() => server.Reset();
@@ -371,7 +371,7 @@ public sealed class TadssStub(WireMockServer server)
     {
         var response = Response.Create().WithCallback(request =>
         {
-            // /api/v2/decisions/{decisionId}/outcome
+            // /api/v3/decisions/{decisionId}/outcome
             var segments = (request.Path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
             var decisionId = segments.Length >= 2 ? segments[^2] : string.Empty;
             var sent = JsonNode.Parse(request.Body ?? "{}")?.AsObject() ?? new JsonObject();

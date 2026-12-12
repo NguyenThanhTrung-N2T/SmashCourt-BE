@@ -14,7 +14,7 @@ public enum DecisionCheckOutcome
 public sealed record DecisionCheck(Guid BookingId, Guid DecisionId, DecisionCheckOutcome Outcome, string? Reason);
 
 /// <summary>
-/// SC6-5 (plan 6A-6 Task 11): mỗi <c>tadss_decision_id</c> lưu ở BE phải tra được qua <c>GET /api/v2/decisions/{id}</c> (INTEGRATION_SPEC §3.4).
+/// SC6-5 (plan 6A-6 Task 11): mỗi <c>tadss_decision_id</c> lưu ở BE phải tra được qua <c>GET /api/v3/decisions/{id}</c> (INTEGRATION_SPEC §3.4).
 /// Chỉ 404 <c>application/problem+json</c> có <c>code = DECISION_NOT_FOUND</c> (§3.8) là vi phạm; mọi trường hợp khác (401, 429, 5xx, timeout,
 /// lỗi mạng, 404 không đúng dạng, 200 sai id) là không kết luận được: lỗi gọi API không bao giờ được tính là đạt.
 /// <see cref="HttpClient"/> do caller dựng (BaseAddress, <c>X-Api-Key</c>), timeout của chính client nên để lớn hơn timeout từng request.
@@ -59,7 +59,7 @@ public static class TadssDecisionProbe
         timeoutCts.CancelAfter(timeout);
         try
         {
-            using var response = await client.GetAsync($"api/v2/decisions/{decisionId}", timeoutCts.Token);
+            using var response = await client.GetAsync($"api/v3/decisions/{decisionId}", timeoutCts.Token);
             var body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
             var mediaType = response.Content.Headers.ContentType?.MediaType;
 

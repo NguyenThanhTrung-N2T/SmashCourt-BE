@@ -1,6 +1,6 @@
 namespace SmashCourt_BE.Integrations.Tadss.DTOs;
 
-/// <summary>Kết quả thực tế của booking báo về TADSS (contract v2 mục 3.7).</summary>
+/// <summary>Kết quả thực tế của booking báo về TADSS (contract v3 mục 3.7).</summary>
 public enum TadssOutcome
 {
     COMPLETED,

@@ -5,7 +5,7 @@ using Json.Schema;
 namespace SmashCourt_BE.Tests.TestData;
 
 /// <summary>
-/// Nạp JSON schema v2 và payload mẫu của TADSS (bản sao trong <c>TestData/Tadss/v2</c>) rồi đánh giá payload.
+/// Nạp JSON schema v3 và payload mẫu của TADSS (bản sao trong <c>TestData/Tadss/v3</c>) rồi đánh giá payload.
 /// </summary>
 internal static class TadssContractFiles
 {
@@ -23,7 +23,7 @@ internal static class TadssContractFiles
     // cùng gọi lần đầu sẽ lỗi "Overwriting registered schemas", nên đánh giá được tuần tự hóa
     private static readonly object EvaluationLock = new();
 
-    public static string Root => Path.Combine(AppContext.BaseDirectory, "TestData", "Tadss", "v2");
+    public static string Root => Path.Combine(AppContext.BaseDirectory, "TestData", "Tadss", "v3");
 
     public static string Sample(string fileName) => File.ReadAllText(Path.Combine(Root, "samples", fileName));
 

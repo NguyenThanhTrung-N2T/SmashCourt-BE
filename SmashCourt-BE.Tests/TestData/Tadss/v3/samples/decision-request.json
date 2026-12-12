@@ -22,7 +22,13 @@
       "cancelledCount": 2,
       "lateCancelledCount": 1,
       "paymentExpiredCount": 0,
-      "lastCompletedAt": "2026-11-02T20:00:00+07:00"
+      "lastCompletedAt": "2026-11-02T20:00:00+07:00",
+      "events": [
+        { "type": "COMPLETED", "occurredAt": "2026-11-02T20:00:00+07:00" },
+        { "type": "LATE_CANCELLED", "occurredAt": "2026-10-28T10:30:00.123456+07:00" },
+        { "type": "COMPLETED", "occurredAt": "2026-10-20T21:00:00+07:00" },
+        { "type": "NO_SHOW", "occurredAt": "2026-10-20T21:00:00+07:00" }
+      ]
     }
   },
   "totalPrice": 228000,

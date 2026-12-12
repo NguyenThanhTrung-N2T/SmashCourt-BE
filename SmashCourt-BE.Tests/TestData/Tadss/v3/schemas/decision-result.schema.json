@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tadss.local/schemas/v2/decision-result.schema.json",
-  "title": "DecisionResult v2",
-  "description": "Response 200 của POST /api/v2/decisions — INTEGRATION_SPEC §3.3; INV-7: APPROVED ⇔ deposit, NEED_APPROVAL ⇔ approvalExpiresAt",
+  "$id": "https://tadss.local/schemas/v3/decision-result.schema.json",
+  "title": "DecisionResult v3",
+  "description": "Response 200 của POST /api/v3/decisions — INTEGRATION_SPEC §3.3; INV-7: APPROVED ⇔ deposit, NEED_APPROVAL ⇔ approvalExpiresAt; riskAssessment chỉ khác null khi APPROVED",
   "type": "object",
   "additionalProperties": false,
-  "required": ["decisionId", "reservationId", "status", "deposit", "strategyName", "strategyVersion", "executionType", "fallbackUsed", "reasonCode", "reasons", "recommendations", "approvalExpiresAt", "evaluatedAt"],
+  "required": ["decisionId", "reservationId", "status", "deposit", "strategyName", "strategyVersion", "executionType", "fallbackUsed", "reasonCode", "reasons", "recommendations", "approvalExpiresAt", "evaluatedAt", "riskAssessment"],
   "properties": {
     "decisionId": { "$ref": "#/$defs/uuid" },
     "reservationId": { "$ref": "#/$defs/uuid" },
@@ -19,13 +19,14 @@
     "reasons": { "type": "array", "items": { "type": "string" } },
     "recommendations": { "type": "array", "items": { "$ref": "#/$defs/recommendation" } },
     "approvalExpiresAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] },
-    "evaluatedAt": { "$ref": "#/$defs/dateTime" }
+    "evaluatedAt": { "$ref": "#/$defs/dateTime" },
+    "riskAssessment": { "oneOf": [{ "$ref": "#/$defs/riskAssessment" }, { "type": "null" }] }
   },
   "allOf": [
     {
       "if": { "properties": { "status": { "const": "APPROVED" } } },
       "then": { "properties": { "deposit": { "$ref": "#/$defs/deposit" } } },
-      "else": { "properties": { "deposit": { "type": "null" } } }
+      "else": { "properties": { "deposit": { "type": "null" }, "riskAssessment": { "type": "null" } } }
     },
     {
       "if": { "properties": { "status": { "const": "NEED_APPROVAL" } } },
@@ -44,6 +45,20 @@
         "rate": { "type": "number", "minimum": 0, "maximum": 1 },
         "amount": { "type": "number", "minimum": 0 },
         "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+      }
+    },
+    "riskAssessment": {
+      "description": "Giải thích mức cọc theo rủi ro của khách (P6-88); chỉ khác null khi status là APPROVED và strategy cung cấp.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseDepositRate", "riskScore", "adverseCount", "settledCount", "lastAdverseAt", "completionsToBaseRate"],
+      "properties": {
+        "baseDepositRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "riskScore": { "type": "number", "minimum": 0, "maximum": 1 },
+        "adverseCount": { "type": "integer", "minimum": 0 },
+        "settledCount": { "type": "integer", "minimum": 0 },
+        "lastAdverseAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] },
+        "completionsToBaseRate": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 50 }, { "type": "null" }] }
       }
     },
     "recommendation": {

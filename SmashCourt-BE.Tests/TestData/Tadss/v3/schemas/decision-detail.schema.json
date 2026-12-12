@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tadss.local/schemas/v2/decision-detail.schema.json",
-  "title": "DecisionDetail v2",
-  "description": "Response 200 của GET /api/v2/decisions/{decisionId} — INTEGRATION_SPEC §3.4; override theo §3.6, outcome theo §3.7; INV-7 áp cho result.status. Mỗi schema v2 tự đủ ($defs nội bộ), nên $defs.request là bản sao của decision-request.schema.json (sửa một bên phải sửa bên kia).",
+  "$id": "https://tadss.local/schemas/v3/decision-detail.schema.json",
+  "title": "DecisionDetail v3",
+  "description": "Response 200 của GET /api/v3/decisions/{decisionId} — INTEGRATION_SPEC §3.4; override theo §3.6, outcome theo §3.7; INV-7 áp cho result.status. Mỗi schema v3 tự đủ ($defs nội bộ), nên $defs.request là bản sao của decision-request.schema.json (sửa một bên phải sửa bên kia).",
   "type": "object",
   "additionalProperties": false,
   "required": ["decisionId", "reservationId", "request", "result", "execution", "override", "outcome", "createdAt", "correlationId"],
@@ -40,10 +40,24 @@
         "description": { "type": "string", "minLength": 1 }
       }
     },
+    "riskAssessment": {
+      "description": "Giải thích mức cọc theo rủi ro của khách (P6-88); chỉ khác null khi status là APPROVED và strategy cung cấp.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseDepositRate", "riskScore", "adverseCount", "settledCount", "lastAdverseAt", "completionsToBaseRate"],
+      "properties": {
+        "baseDepositRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "riskScore": { "type": "number", "minimum": 0, "maximum": 1 },
+        "adverseCount": { "type": "integer", "minimum": 0 },
+        "settledCount": { "type": "integer", "minimum": 0 },
+        "lastAdverseAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] },
+        "completionsToBaseRate": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 50 }, { "type": "null" }] }
+      }
+    },
     "result": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "strategyStatus", "deposit", "reasonCode", "reasons", "recommendations", "approvalExpiresAt"],
+      "required": ["status", "strategyStatus", "deposit", "reasonCode", "reasons", "recommendations", "approvalExpiresAt", "riskAssessment"],
       "properties": {
         "status": { "enum": ["APPROVED", "NEED_APPROVAL", "REJECTED"] },
         "strategyStatus": { "enum": ["APPROVED", "NEED_APPROVAL", "REJECTED"] },
@@ -51,13 +65,14 @@
         "reasonCode": { "type": "string", "minLength": 1, "maxLength": 64 },
         "reasons": { "type": "array", "items": { "type": "string" } },
         "recommendations": { "type": "array", "items": { "$ref": "#/$defs/recommendation" } },
-        "approvalExpiresAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] }
+        "approvalExpiresAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] },
+        "riskAssessment": { "oneOf": [{ "$ref": "#/$defs/riskAssessment" }, { "type": "null" }] }
       },
       "allOf": [
         {
           "if": { "properties": { "status": { "const": "APPROVED" } } },
           "then": { "properties": { "deposit": { "$ref": "#/$defs/deposit" } } },
-          "else": { "properties": { "deposit": { "type": "null" } } }
+          "else": { "properties": { "deposit": { "type": "null" }, "riskAssessment": { "type": "null" } } }
         },
         {
           "if": { "properties": { "status": { "const": "NEED_APPROVAL" } } },
@@ -162,7 +177,18 @@
         "cancelledCount": { "$ref": "#/$defs/count" },
         "lateCancelledCount": { "$ref": "#/$defs/count" },
         "paymentExpiredCount": { "$ref": "#/$defs/count" },
-        "lastCompletedAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] }
+        "lastCompletedAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] },
+        "events": { "oneOf": [{ "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/historyEvent" } }, { "type": "null" }] }
+      }
+    },
+    "historyEvent": {
+      "description": "Sự kiện có ngày, mới nhất trước. Runtime kiểm thêm (không biểu diễn được ở schema): thứ tự thời điểm không tăng (cùng thời điểm được phép), occurredAt trước requestedAt, số sự kiện mỗi loại không vượt bộ đếm cùng loại (COMPLETED ↔ completedCount, NO_SHOW ↔ noShowCount, LATE_CANCELLED ↔ lateCancelledCount, CANCELLED ↔ cancelledCount, PAYMENT_EXPIRED ↔ paymentExpiredCount).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "occurredAt"],
+      "properties": {
+        "type": { "enum": ["COMPLETED", "NO_SHOW", "LATE_CANCELLED", "CANCELLED", "PAYMENT_EXPIRED"] },
+        "occurredAt": { "$ref": "#/$defs/dateTime" }
       }
     },
     "demand": {

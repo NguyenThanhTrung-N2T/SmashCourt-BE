@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SmashCourt_BE.Jobs.Interfaces;
 using SmashCourt_BE.Models.Entities;
 using SmashCourt_BE.Models.Enums;
+using SmashCourt_BE.Tests.TestData;
 
 namespace SmashCourt_BE.Tests.Integration.Http;
 
@@ -226,6 +227,14 @@ public sealed class ExpiryJobFlowTests(PostgreSqlIntegrationFixture database, Ht
         var request = Assert.Single(await tadss.WaitForEvaluationsAsync(next.BookingId, 1));
         var history = JsonNode.Parse(request.RequestMessage!.Body!)!["customer"]!["history"]!;
         Assert.Equal(1, history["paymentExpiredCount"]!.GetValue<int>());
+
+        // Contract v3: cùng lần hết hạn đó là một sự kiện PAYMENT_EXPIRED tại đúng lúc hủy, không phải giờ chơi
+        var expired = Assert.Single(history["events"]!.AsArray(), e => e!["type"]!.GetValue<string>() == "PAYMENT_EXPIRED")!;
+        var occurredAt = DateTimeOffset.Parse(expired["occurredAt"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(booking.CancelledAt, occurredAt.UtcDateTime);
+        Assert.Equal(TimeSpan.FromHours(7), occurredAt.Offset);
+        var schema = TadssContractFiles.Evaluate(TadssContractFiles.DecisionRequest, request.RequestMessage.Body!);
+        Assert.True(schema.IsValid, TadssContractFiles.Describe(schema));
     }
 
     [Fact]

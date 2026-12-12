@@ -7,11 +7,12 @@ using SmashCourt_BE.Tests.TestData;
 namespace SmashCourt_BE.Tests.Unit.Integrations.Tadss;
 
 /// <summary>
-/// CT-04: DTO của BE tương thích JSON schema v2 của TADSS (BE không reference SDK nên đây là chốt tương thích duy nhất).
+/// CT-04, CT-05: DTO của BE tương thích JSON schema v3 của TADSS (BE không reference SDK nên đây là chốt tương thích duy nhất).
 /// Chiều nhận: mẫu response hợp lệ schema rồi parse đủ trường. Chiều gửi: request do DTO serialize hợp lệ schema.
 /// </summary>
 [Trait("Category", TestCategories.Tadss)]
 [Trait("Catalog", "CT-04")]
+[Trait("Catalog", "CT-05")]
 public class TadssContractTests
 {
     private static T Parse<T>(string json) =>
@@ -321,5 +322,157 @@ public class TadssContractTests
         var problem = Parse<TadssProblemDto>(row["body"]!.ToJsonString());
 
         Assert.Equal(["Thiếu trường bắt buộc."], problem.Errors!["items"]);
+    }
+
+    // ── Contract v3: sự kiện có ngày và riskAssessment ───────────────────────────
+
+    private static string RequestWithEvent(Action<JsonObject> customizeEvent)
+    {
+        var node = JsonNode.Parse(Serialize(TadssTestData.DecisionRequest(full: true)))!;
+        customizeEvent(node["customer"]!["history"]!["events"]![0]!.AsObject());
+        return node.ToJsonString();
+    }
+
+    [Fact]
+    public void SerializeRequest_WhenHistoryHasEvents_WritesTypeAndOffsetAndIsValid()
+    {
+        var json = Serialize(TadssTestData.DecisionRequest(full: true));
+        AssertValid(TadssContractFiles.DecisionRequest, json);
+
+        var events = JsonNode.Parse(json)!["customer"]!["history"]!["events"]!.AsArray();
+        Assert.Equal(["COMPLETED", "LATE_CANCELLED", "NO_SHOW"], events.Select(e => e!["type"]!.GetValue<string>()));
+        Assert.Equal("2026-11-02T20:00:00+07:00", events[0]!["occurredAt"]!.GetValue<string>());
+        Assert.Equal(["occurredAt", "type"], events[0]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ParseRequest_WhenContractSample_ReadsEventsInOrder()
+    {
+        var json = TadssContractFiles.Sample("decision-request.json");
+        AssertValid(TadssContractFiles.DecisionRequest, json);
+
+        var request = Parse<TadssDecisionRequestDto>(json);
+
+        var events = request.Customer.History!.Events!;
+        Assert.Equal(
+            [TadssHistoryEventType.COMPLETED, TadssHistoryEventType.LATE_CANCELLED, TadssHistoryEventType.COMPLETED, TadssHistoryEventType.NO_SHOW],
+            events.Select(e => e.Type));
+        Assert.Equal(new DateTimeOffset(2026, 10, 28, 3, 30, 0, TimeSpan.Zero).AddTicks(1234560), events[1].OccurredAt);
+        Assert.Equal(TimeSpan.FromHours(7), events[1].OccurredAt.Offset);
+    }
+
+    [Theory]
+    [InlineData("type", "\"REFUNDED\"")]
+    [InlineData("type", "0")]
+    [InlineData("occurredAt", "\"2026-11-02T20:00:00\"")]
+    [InlineData("occurredAt", "\"2026-11-02\"")]
+    [InlineData("extra", "1")]
+    public void SchemaCopy_WhenEventIsMalformed_RejectsIt(string field, string rawValue)
+    {
+        var json = RequestWithEvent(item => item[field] = JsonNode.Parse(rawValue));
+
+        Assert.False(TadssContractFiles.Evaluate(TadssContractFiles.DecisionRequest, json).IsValid);
+    }
+
+    [Fact]
+    public void SchemaCopy_WhenMoreThanTwentyEvents_RejectsTheRequest()
+    {
+        var request = TadssTestData.DecisionRequest(full: true);
+        request.Customer.History!.Events = Enumerable.Range(0, 21)
+            .Select(i => new TadssHistoryEventDto
+            {
+                Type = TadssHistoryEventType.COMPLETED, OccurredAt = new DateTimeOffset(2026, 11, 2, 20, 0, 0, TimeSpan.FromHours(7)).AddDays(-i)
+            }).ToList();
+        request.Customer.History.CompletedCount = 21;
+
+        Assert.False(TadssContractFiles.Evaluate(TadssContractFiles.DecisionRequest, Serialize(request)).IsValid);
+        request.Customer.History.Events.RemoveAt(20);
+        AssertValid(TadssContractFiles.DecisionRequest, Serialize(request));
+    }
+
+    [Fact]
+    public void ParseResult_WhenRaisedByRisk_ReadsRiskAssessment()
+    {
+        var json = TadssContractFiles.Sample("decision-result.approved-risk.json");
+        AssertValid(TadssContractFiles.DecisionResult, json);
+
+        var result = Parse<TadssDecisionResultDto>(json);
+
+        var risk = Assert.IsType<TadssRiskAssessmentDto>(result.RiskAssessment);
+        Assert.Equal(0.8m, result.Deposit!.Rate);
+        Assert.Equal((0.5m, 0.31m, 1, 14, 4), (risk.BaseDepositRate, risk.RiskScore, risk.AdverseCount, risk.SettledCount, risk.CompletionsToBaseRate));
+        Assert.Equal(new DateTimeOffset(2026, 11, 3, 21, 0, 0, TimeSpan.FromHours(7)), risk.LastAdverseAt);
+        Assert.Equal(TimeSpan.FromHours(7), risk.LastAdverseAt!.Value.Offset);
+    }
+
+    [Fact]
+    public void ParseResult_WhenRiskAssessmentHasNullOptionalFields_ReadsNulls()
+    {
+        var node = JsonNode.Parse(TadssContractFiles.Sample("decision-result.approved-risk.json"))!;
+        node["riskAssessment"]!["lastAdverseAt"] = null;
+        node["riskAssessment"]!["completionsToBaseRate"] = null; // cần hơn 50 lần hoàn tất
+        var json = node.ToJsonString();
+        AssertValid(TadssContractFiles.DecisionResult, json);
+
+        var risk = Parse<TadssDecisionResultDto>(json).RiskAssessment!;
+
+        Assert.Null(risk.LastAdverseAt);
+        Assert.Null(risk.CompletionsToBaseRate);
+    }
+
+    [Theory]
+    [InlineData("decision-result.approved.json")]
+    [InlineData("decision-result.approved-fallback.json")]
+    [InlineData("decision-result.need-approval.json")]
+    [InlineData("decision-result.rejected.json")]
+    public void ParseResult_WhenNotRaisedByRisk_RiskAssessmentIsNull(string sample)
+    {
+        var json = TadssContractFiles.Sample(sample);
+        AssertValid(TadssContractFiles.DecisionResult, json);
+
+        Assert.Null(Parse<TadssDecisionResultDto>(json).RiskAssessment);
+    }
+
+    [Theory]
+    [InlineData("completionsToBaseRate", "51")]
+    [InlineData("riskScore", "1.2")]
+    [InlineData("adverseCount", "-1")]
+    [InlineData("lastAdverseAt", "\"2026-11-03\"")]
+    public void SchemaCopy_WhenRiskAssessmentIsOutOfRange_RejectsIt(string field, string rawValue)
+    {
+        var node = JsonNode.Parse(TadssContractFiles.Sample("decision-result.approved-risk.json"))!;
+        node["riskAssessment"]![field] = JsonNode.Parse(rawValue);
+
+        Assert.False(TadssContractFiles.Evaluate(TadssContractFiles.DecisionResult, node.ToJsonString()).IsValid);
+    }
+
+    [Fact]
+    public void SchemaCopy_WhenRiskAssessmentOnANonApprovedDecision_RejectsIt()
+    {
+        var risk = JsonNode.Parse(TadssContractFiles.Sample("decision-result.approved-risk.json"))!["riskAssessment"]!;
+        var node = JsonNode.Parse(TadssContractFiles.Sample("decision-result.rejected.json"))!;
+        node["riskAssessment"] = risk.DeepClone();
+
+        Assert.False(TadssContractFiles.Evaluate(TadssContractFiles.DecisionResult, node.ToJsonString()).IsValid);
+    }
+
+    [Fact]
+    public void ParseDetail_WhenResultCarriesRiskAssessmentAndRequestCarriesEvents_ReadsBoth()
+    {
+        var node = JsonNode.Parse(TadssContractFiles.Sample("decision-detail.json"))!;
+        var risk = JsonNode.Parse(TadssContractFiles.Sample("decision-result.approved-risk.json"))!["riskAssessment"]!;
+        node["result"]!["status"] = "APPROVED";
+        node["result"]!["strategyStatus"] = "APPROVED";
+        node["result"]!["deposit"] = new JsonObject { ["rate"] = 0.8m, ["amount"] = 182400m, ["currency"] = "VND" };
+        node["result"]!["approvalExpiresAt"] = null;
+        node["result"]!["riskAssessment"] = risk.DeepClone();
+        var json = node.ToJsonString();
+        AssertValid(TadssContractFiles.DecisionDetail, json);
+
+        var detail = Parse<TadssDecisionDetailDto>(json);
+
+        Assert.Equal(4, detail.Result.RiskAssessment!.CompletionsToBaseRate);
+        Assert.Equal(3, detail.Request.Customer.History!.Events!.Count);
+        Assert.Null(Parse<TadssDecisionDetailDto>(TadssContractFiles.Sample("decision-detail.json")).Result.RiskAssessment);
     }
 }

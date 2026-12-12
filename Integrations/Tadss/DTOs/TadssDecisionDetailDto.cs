@@ -1,7 +1,7 @@
 namespace SmashCourt_BE.Integrations.Tadss.DTOs;
 
 /// <summary>
-/// Response 200 của <c>GET /api/v2/decisions/{id}</c> (decision-detail.schema.json).
+/// Response 200 của <c>GET /api/v3/decisions/{id}</c> (decision-detail.schema.json).
 /// Bản ghi bất biến: sau override, <c>Result.Status</c> vẫn là NEED_APPROVAL và <c>Override</c> mang kết quả duyệt.
 /// </summary>
 public class TadssDecisionDetailDto

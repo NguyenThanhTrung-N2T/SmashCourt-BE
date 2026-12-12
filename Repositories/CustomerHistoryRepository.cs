@@ -29,6 +29,7 @@ namespace SmashCourt_BE.Repositories
                 .Where(b => b.CustomerId == customerId && b.Id != excludeBookingId && HistoryStatuses.Contains(b.Status))
                 .Select(b => new
                 {
+                    b.Id,
                     b.Status,
                     b.CancelReason,
                     b.CancelledAt,
@@ -48,7 +49,7 @@ namespace SmashCourt_BE.Repositories
                     .Select(c => ((DateOnly Date, TimeOnly EndTime)?)(c.Date, c.EndTime))
                     .FirstOrDefault();
                 return new CustomerHistoryEntry(
-                    row.Status, row.CancelReason, row.CancelledAt, last?.Date, last?.EndTime,
+                    row.Id, row.Status, row.CancelReason, row.CancelledAt, last?.Date, last?.EndTime,
                     row.HasSuccessfulPayment, row.MaxRefundPercent);
             }).ToList();
         }

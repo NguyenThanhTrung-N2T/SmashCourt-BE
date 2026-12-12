@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tadss.local/schemas/v2/override-response.schema.json",
-  "title": "OverrideResponse v2",
-  "description": "Response 200 của POST /api/v2/decisions/{decisionId}/override — INTEGRATION_SPEC §3.6; APPROVE ⇔ deposit (đã quy đổi cả rate và amount), REJECT ⇔ deposit null. Mỗi schema v2 tự đủ ($defs nội bộ), nên $defs.deposit là bản sao của decision-detail.schema.json (sửa một bên phải sửa bên kia).",
+  "$id": "https://tadss.local/schemas/v3/override-response.schema.json",
+  "title": "OverrideResponse v3",
+  "description": "Response 200 của POST /api/v3/decisions/{decisionId}/override — INTEGRATION_SPEC §3.6; APPROVE ⇔ deposit (đã quy đổi cả rate và amount), REJECT ⇔ deposit null. Mỗi schema v3 tự đủ ($defs nội bộ), nên $defs.deposit là bản sao của decision-detail.schema.json (sửa một bên phải sửa bên kia).",
   "type": "object",
   "additionalProperties": false,
   "required": ["decisionId", "action", "deposit", "actorId", "reason", "overriddenAt"],

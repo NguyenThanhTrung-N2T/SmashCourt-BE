@@ -56,7 +56,7 @@ public class TadssClientTests
         Assert.True(result.IsSuccess);
         var request = Assert.Single(sut.Handler.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.Equal("http://tadss.test:5296/api/v2/decisions", request.Uri.ToString());
+        Assert.Equal("http://tadss.test:5296/api/v3/decisions", request.Uri.ToString());
         Assert.Equal(ApiKey, request.Header("X-Api-Key"));
         Assert.Equal(TadssTestData.BookingId.ToString(), request.Header("X-Idempotency-Key"));
         Assert.Equal("true", request.Header("ngrok-skip-browser-warning"));
@@ -98,7 +98,7 @@ public class TadssClientTests
         Assert.True(result.IsSuccess);
         var sent = Assert.Single(sut.Handler.Requests);
         Assert.Equal(HttpMethod.Post, sent.Method);
-        Assert.Equal($"http://tadss.test:5296/api/v2/decisions/{TadssTestData.DecisionId}/override", sent.Uri.ToString());
+        Assert.Equal($"http://tadss.test:5296/api/v3/decisions/{TadssTestData.DecisionId}/override", sent.Uri.ToString());
         Assert.Equal(actorId, sent.Header("X-Actor-Id"));
         Assert.Equal($"{TadssTestData.DecisionId}:{action}", sent.Header("X-Idempotency-Key"));
         Assert.Equal(ApiKey, sent.Header("X-Api-Key"));
@@ -116,7 +116,7 @@ public class TadssClientTests
         Assert.Equal(TadssOutcome.COMPLETED, result.Value.Outcome!.Outcome);
         var sent = Assert.Single(sut.Handler.Requests);
         Assert.Equal(HttpMethod.Get, sent.Method);
-        Assert.Equal($"http://tadss.test:5296/api/v2/decisions/{TadssTestData.DecisionId}", sent.Uri.ToString());
+        Assert.Equal($"http://tadss.test:5296/api/v3/decisions/{TadssTestData.DecisionId}", sent.Uri.ToString());
         Assert.Null(sent.Body);
         Assert.Null(sent.Header("X-Idempotency-Key"));
         Assert.Null(sent.Header("X-Actor-Id"));
@@ -135,7 +135,7 @@ public class TadssClientTests
 
         Assert.True(result.IsSuccess);
         var sent = Assert.Single(sut.Handler.Requests);
-        Assert.Equal($"http://tadss.test:5296/api/v2/decisions/{TadssTestData.DecisionId}/outcome", sent.Uri.ToString());
+        Assert.Equal($"http://tadss.test:5296/api/v3/decisions/{TadssTestData.DecisionId}/outcome", sent.Uri.ToString());
         Assert.Equal($"{TadssTestData.DecisionId}:OUTCOME", sent.Header("X-Idempotency-Key"));
         Assert.Null(sent.Header("X-Actor-Id"));
         Assert.Equal("NO_SHOW", JsonNode.Parse(sent.Body!)!["outcome"]!.GetValue<string>());
@@ -153,7 +153,7 @@ public class TadssClientTests
 
         Assert.Equal(ApiKey, sut.Handler.Requests[0].Header("X-Api-Key"));
         Assert.Equal("ROTATED-KEY", sut.Handler.Requests[1].Header("X-Api-Key"));
-        Assert.Equal("https://tadss.example/prefix/api/v2/decisions", sut.Handler.Requests[1].Uri.ToString());
+        Assert.Equal("https://tadss.example/prefix/api/v3/decisions", sut.Handler.Requests[1].Uri.ToString());
     }
 
     [Fact]
@@ -704,5 +704,118 @@ public class TadssClientTests
 
         Assert.Contains(sut.Logger.Entries, e => e.Exception is HttpRequestException);
         Assert.All(sut.Logger.Entries, e => Assert.DoesNotContain(ApiKey, e.FullText));
+    }
+
+    // ── Contract v3 ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    [Trait("Catalog", "CT-05")]
+    public async Task AllOperations_CallOnlyTheV3Routes()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) =>
+            Task.FromResult(FakeHttpMessageHandler.Problem(HttpStatusCode.NotFound, "DECISION_NOT_FOUND")));
+        var sut = Create(handler);
+
+        await Evaluate(sut);
+        await sut.Client.OverrideAsync(TadssTestData.DecisionId, TadssTestData.OverrideApprove(), "actor-1");
+        await sut.Client.GetDecisionAsync(TadssTestData.DecisionId);
+        await sut.Client.ReportOutcomeAsync(TadssTestData.DecisionId, TadssTestData.OutcomeNoShow());
+
+        Assert.Equal(
+            [
+                "/api/v3/decisions",
+                $"/api/v3/decisions/{TadssTestData.DecisionId}/override",
+                $"/api/v3/decisions/{TadssTestData.DecisionId}",
+                $"/api/v3/decisions/{TadssTestData.DecisionId}/outcome"
+            ],
+            handler.Requests.Select(r => r.Uri.AbsolutePath));
+    }
+
+    [Fact]
+    [Trait("Catalog", "CT-05")]
+    public async Task EvaluateAsync_WhenSent_BodyIsValidAgainstTheV3RequestSchemaWithEvents()
+    {
+        var sut = CreateReplying(() => FakeHttpMessageHandler.Json(HttpStatusCode.OK, ApprovedJson));
+
+        await Evaluate(sut);
+
+        var body = Assert.Single(sut.Handler.Requests).Body ?? "";
+        var schema = TadssContractFiles.Evaluate(TadssContractFiles.DecisionRequest, body);
+        Assert.True(schema.IsValid, TadssContractFiles.Describe(schema));
+        Assert.Equal(3, JsonNode.Parse(body)!["customer"]!["history"]!["events"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task EvaluateAsync_WhenRequestObjectChangesBeforeTheRetry_ResendsExactlyTheFirstBody()
+    {
+        // Body dựng một lần trước vòng thử: cùng idempotency key luôn mang cùng nội dung, TADSS không trả 409
+        var request = TadssTestData.DecisionRequest(full: true);
+        var handler = new FakeHttpMessageHandler((n, _) =>
+        {
+            if (n > 1)
+                return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, ApprovedJson));
+            request.Customer.History!.Events = null;
+            request.TotalPrice = 1m;
+            return Task.FromResult(FakeHttpMessageHandler.Problem(HttpStatusCode.ServiceUnavailable, "PERSISTENCE_UNAVAILABLE"));
+        });
+        var sut = Create(handler);
+
+        var result = await sut.Client.EvaluateAsync(request, TadssTestData.BookingId);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal(handler.Requests[0].Body, handler.Requests[1].Body);
+        Assert.Equal(handler.Requests[0].Header("X-Idempotency-Key"), handler.Requests[1].Header("X-Idempotency-Key"));
+        Assert.Contains("\"events\"", handler.Requests[1].Body);
+        Assert.Equal(228000m, JsonNode.Parse(handler.Requests[1].Body!)!["totalPrice"]!.GetValue<decimal>());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "INVALID_HISTORY_EVENTS")]
+    [InlineData(HttpStatusCode.NotFound, "NOT_FOUND")]
+    [InlineData(HttpStatusCode.NotFound, null)]
+    public async Task EvaluateAsync_When400Or404_IsAnHttpFailureWithoutRetryAndLogsAWarning(HttpStatusCode status, string? code)
+    {
+        // 404: TADSS chỉ còn contract v3, đường dẫn phiên bản khác rơi vào bộ bắt route lạ
+        var sut = CreateReplying(() => code == null
+            ? FakeHttpMessageHandler.Json(status, $$"""{"title":"Not Found","status":{{(int)status}}}""", "application/problem+json")
+            : FakeHttpMessageHandler.Problem(status, code));
+
+        var result = await Evaluate(sut);
+
+        Assert.Equal(TadssFailureKind.Http, result.FailureKind);
+        Assert.Equal((int)status, result.HttpStatus);
+        Assert.Equal(code, result.ErrorCode);
+        Assert.Single(sut.Handler.Requests);
+        var warning = Assert.Single(sut.Logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Contains($"HTTP {(int)status}", warning.Message);
+        Assert.Contains(result.CorrelationId, warning.Message);
+    }
+
+    [Fact]
+    [Trait("Catalog", "CT-05")]
+    public async Task EvaluateAsync_WhenTadssRaisesTheDepositByRisk_ReturnsTheRiskAssessment()
+    {
+        var json = JsonNode.Parse(TadssContractFiles.Sample("decision-result.approved-risk.json"))!;
+        json["reservationId"] = TadssTestData.BookingId.ToString();
+        var sut = CreateReplying(() => FakeHttpMessageHandler.Json(HttpStatusCode.OK, json.ToJsonString()));
+
+        var result = await Evaluate(sut);
+
+        Assert.True(result.IsSuccess);
+        var risk = result.Value.RiskAssessment!;
+        Assert.Equal((0.5m, 1, 14, 4), (risk.BaseDepositRate, risk.AdverseCount, risk.SettledCount, risk.CompletionsToBaseRate));
+    }
+
+    [Fact]
+    public async Task GetDecisionAsync_WhenDetailHasNoRiskAssessment_ReturnsNull()
+    {
+        var sut = CreateReplying(() => FakeHttpMessageHandler.Json(HttpStatusCode.OK, TadssContractFiles.Sample("decision-detail.json")));
+
+        var result = await sut.Client.GetDecisionAsync(TadssTestData.DecisionId);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Value.Result.RiskAssessment);
+        Assert.Equal(3, result.Value.Request.Customer.History!.Events!.Count);
     }
 }

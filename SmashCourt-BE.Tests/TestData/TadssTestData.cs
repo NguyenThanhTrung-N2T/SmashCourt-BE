@@ -8,7 +8,7 @@ internal static class TadssTestData
     public static readonly Guid BookingId = Guid.Parse("5b0a6f0e-7c0d-4a0e-9a64-0c2e7f1b9a11");
     public static readonly Guid DecisionId = Guid.Parse("0f9c7e5a-0000-4000-8000-00000000d003");
 
-    /// <summary><paramref name="full"/> = có đủ trường tùy chọn (lịch sử, nhu cầu, metadata); sai thì chỉ trường bắt buộc.</summary>
+    /// <summary><paramref name="full"/> = có đủ trường tùy chọn (lịch sử kèm sự kiện có ngày, nhu cầu, metadata); sai thì chỉ trường bắt buộc.</summary>
     public static TadssDecisionRequestDto DecisionRequest(bool full) => new()
     {
         ReservationId = BookingId,
@@ -35,7 +35,22 @@ internal static class TadssTestData
                 ? new TadssHistoryDto
                 {
                     CompletedCount = 12, NoShowCount = 1, CancelledCount = 2, LateCancelledCount = 1,
-                    PaymentExpiredCount = 0, LastCompletedAt = new DateTimeOffset(2026, 11, 2, 20, 0, 0, TimeSpan.FromHours(7))
+                    PaymentExpiredCount = 0, LastCompletedAt = new DateTimeOffset(2026, 11, 2, 20, 0, 0, TimeSpan.FromHours(7)),
+                    Events =
+                    [
+                        new TadssHistoryEventDto
+                        {
+                            Type = TadssHistoryEventType.COMPLETED, OccurredAt = new DateTimeOffset(2026, 11, 2, 20, 0, 0, TimeSpan.FromHours(7))
+                        },
+                        new TadssHistoryEventDto
+                        {
+                            Type = TadssHistoryEventType.LATE_CANCELLED, OccurredAt = new DateTimeOffset(2026, 10, 28, 10, 30, 0, TimeSpan.FromHours(7))
+                        },
+                        new TadssHistoryEventDto
+                        {
+                            Type = TadssHistoryEventType.NO_SHOW, OccurredAt = new DateTimeOffset(2026, 10, 20, 21, 0, 0, TimeSpan.FromHours(7))
+                        }
+                    ]
                 }
                 : null
         },

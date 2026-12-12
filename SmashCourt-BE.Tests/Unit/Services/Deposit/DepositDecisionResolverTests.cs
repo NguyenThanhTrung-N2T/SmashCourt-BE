@@ -354,6 +354,7 @@ public class DepositDecisionResolverTests
     [InlineData(400, LogLevel.Error)]
     [InlineData(409, LogLevel.Error)]
     [InlineData(401, LogLevel.Warning)]
+    [InlineData(404, LogLevel.Warning)]
     [InlineData(413, LogLevel.Warning)]
     [InlineData(429, LogLevel.Warning)]
     [InlineData(500, LogLevel.Warning)]

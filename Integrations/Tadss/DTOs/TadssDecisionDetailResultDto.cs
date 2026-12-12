@@ -10,4 +10,5 @@ public class TadssDecisionDetailResultDto
     public required List<string> Reasons { get; set; }
     public required List<TadssRecommendationDto> Recommendations { get; set; }
     public DateTimeOffset? ApprovalExpiresAt { get; set; }
+    public TadssRiskAssessmentDto? RiskAssessment { get; set; }
 }

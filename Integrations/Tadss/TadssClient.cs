@@ -8,8 +8,8 @@ using SmashCourt_BE.Integrations.Tadss.DTOs;
 namespace SmashCourt_BE.Integrations.Tadss;
 
 /// <summary>
-/// HTTP client gọi TADSS Decision Runtime v2. Không dùng Polly: chỉ <see cref="EvaluateAsync"/> thử lại đúng một lần
-/// bằng vòng lặp tường minh để bảo đảm cùng idempotency key và không thử lại lỗi 4xx. Riêng <see cref="EvaluateAsync"/> đi qua mạch ngắt
+/// HTTP client gọi TADSS Decision Runtime (contract v3, cả bốn lời gọi dưới <c>api/v3/decisions</c>). Không dùng Polly: chỉ <see cref="EvaluateAsync"/>
+/// thử lại đúng một lần bằng vòng lặp tường minh để bảo đảm cùng idempotency key, cùng body và không thử lại lỗi 4xx. Riêng <see cref="EvaluateAsync"/> đi qua mạch ngắt
 /// <see cref="ITadssCircuit"/> (P6-57, bật bằng <c>TadssConfig:CircuitEnabled</c>): mạch mở thì trả <see cref="TadssFailureKind.CircuitOpen"/>
 /// ngay, không gọi TADSS; đơn thử chỉ gọi một lần; mạch vừa mở trong lúc đơn đang chờ thì bỏ lần thử lại.
 /// Cấu hình (BaseUrl, ApiKey, TimeoutMs) đọc từ <see cref="IOptionsMonitor{TOptions}"/> ở mỗi lần gọi; riêng lệnh gửi outcome
@@ -19,7 +19,7 @@ namespace SmashCourt_BE.Integrations.Tadss;
 public class TadssClient : ITadssClient
 {
     private const int LogBodySnippetLength = 200;
-    private const string DecisionsPath = "api/v2/decisions";
+    private const string DecisionsPath = "api/v3/decisions";
 
     /// <summary>
     /// Timeout của lệnh gửi outcome (P6-26, chốt 27/10). Job chạy nền, không ai chờ; DB Neon của TADSS tự tạm dừng khi vắng và mất 1–3 giây
@@ -159,10 +159,12 @@ public class TadssClient : ITadssClient
             return TadssCallResult<T>.Failure(TadssFailureKind.Network, correlationId);
         }
 
+        // Body dựng một lần: lần thử lại gửi đúng nội dung đã gửi, TADSS so nội dung theo idempotency key
+        var body = call.Body == null ? null : JsonSerializer.Serialize(call.Body, call.Body.GetType(), TadssJson.Options);
         var maxAttempts = allowRetry ? 2 : 1;
         for (var attempt = 1; ; attempt++)
         {
-            var result = await SendOnceAsync(call, uri, settings, correlationId, check, cancellationToken);
+            var result = await SendOnceAsync(call, body, uri, settings, correlationId, check, cancellationToken);
             if (permit != null)
                 _circuit.RecordAttempt(permit, TadssCircuit.Classify(result));
             if (result.IsSuccess || attempt >= maxAttempts || !IsRetryable(result))
@@ -182,7 +184,7 @@ public class TadssClient : ITadssClient
     }
 
     private async Task<TadssCallResult<T>> SendOnceAsync<T>(
-        TadssCall call, Uri uri, TadssSettings settings, string correlationId, Func<T, string?>? check,
+        TadssCall call, string? body, Uri uri, TadssSettings settings, string correlationId, Func<T, string?>? check,
         CancellationToken cancellationToken)
     {
         var started = _timeProvider.GetTimestamp();
@@ -193,14 +195,14 @@ public class TadssClient : ITadssClient
 
         try
         {
-            using var request = BuildRequest(call, uri, settings.ApiKey, correlationId);
+            using var request = BuildRequest(call, body, uri, settings.ApiKey, correlationId);
             using var response = await _httpClient.SendAsync(request, linkedSource.Token);
-            var body = await response.Content.ReadAsStringAsync(linkedSource.Token);
+            var responseBody = await response.Content.ReadAsStringAsync(linkedSource.Token);
             var elapsedMs = (long)_timeProvider.GetElapsedTime(started).TotalMilliseconds;
 
             return response.IsSuccessStatusCode
-                ? ReadSuccess(call, response, body, elapsedMs, correlationId, check)
-                : ReadFailure<T>(call, response, body, elapsedMs, correlationId);
+                ? ReadSuccess(call, response, responseBody, elapsedMs, correlationId, check)
+                : ReadFailure<T>(call, response, responseBody, elapsedMs, correlationId);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -273,7 +275,7 @@ public class TadssClient : ITadssClient
             response.Content.Headers.ContentType?.ToString() ?? "-", body.Length, snippet);
     }
 
-    private static HttpRequestMessage BuildRequest(TadssCall call, Uri uri, string apiKey, string correlationId)
+    private static HttpRequestMessage BuildRequest(TadssCall call, string? body, Uri uri, string apiKey, string correlationId)
     {
         var request = new HttpRequestMessage(call.Method, uri);
         request.Headers.TryAddWithoutValidation("X-Api-Key", apiKey);
@@ -285,11 +287,8 @@ public class TadssClient : ITadssClient
         if (call.ActorId != null)
             request.Headers.TryAddWithoutValidation("X-Actor-Id", call.ActorId);
 
-        if (call.Body != null)
-        {
-            var json = JsonSerializer.Serialize(call.Body, call.Body.GetType(), TadssJson.Options);
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-        }
+        if (body != null)
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 
         return request;
     }

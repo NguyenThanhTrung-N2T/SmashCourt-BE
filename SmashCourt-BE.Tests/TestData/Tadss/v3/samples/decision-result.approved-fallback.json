@@ -11,5 +11,6 @@
   "reasons": ["Strategy không phản hồi kịp nên áp dụng cọc 100%."],
   "recommendations": [],
   "approvalExpiresAt": null,
-  "evaluatedAt": "2026-11-18T02:15:00.541+00:00"
+  "evaluatedAt": "2026-11-18T02:15:00.541+00:00",
+  "riskAssessment": null
 }

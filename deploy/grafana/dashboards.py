@@ -670,7 +670,7 @@ BE = Dashboard(
 # ── TADSS ────────────────────────────────────────────────────────────────────
 
 _TADSS = 'job="tadss-runtime"'
-_DECISIONS = f'{_TADSS},endpoint="POST api/v2/decisions"'
+_DECISIONS = f'{_TADSS},endpoint="POST api/v3/decisions"'
 
 TADSS = Dashboard(
     uid="smashcourt-van-hanh-tadss",
@@ -730,7 +730,7 @@ TADSS = Dashboard(
                 [(f"histogram_quantile(0.95, sum by (le) (rate(tadss_decision_duration_milliseconds_bucket{{{_DECISIONS}}}[5m])))", "")],
                 "ms",
                 Description(
-                    what="95 % lần gọi POST /api/v2/decisions xong trong thời gian này (đo trong TADSS).",
+                    what="95 % lần gọi POST /api/v3/decisions xong trong thời gian này (đo trong TADSS).",
                     unit="Mili giây.",
                     read="Dưới 150 ms là đạt SC1.",
                     threshold="SC1: p95 < 150 ms (P6-52, methodology).",
@@ -769,7 +769,7 @@ TADSS = Dashboard(
                 ],
                 "ms",
                 Description(
-                    what="Thời gian TADSS xử lý POST /api/v2/decisions, p95 và p99.",
+                    what="Thời gian TADSS xử lý POST /api/v3/decisions, p95 và p99.",
                     unit="Mili giây.",
                     read="p95 dưới 150 ms là đạt SC1; p99 dưới 700 ms là đạt SC2.",
                     threshold="SC1 p95 < 150 ms; SC2 p99 ≤ 700 ms (P6-52, methodology).",

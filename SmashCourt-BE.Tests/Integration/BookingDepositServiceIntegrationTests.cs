@@ -118,6 +118,13 @@ public sealed class BookingDepositServiceIntegrationTests(PostgreSqlIntegrationF
         var history = request.Customer.History!;
         Assert.Equal((1, 0, 1, 0, 1), (history.CompletedCount, history.NoShowCount, history.CancelledCount, history.LateCancelledCount, history.PaymentExpiredCount));
         Assert.Equal(new DateTimeOffset(2026, 10, 30, 20, 0, 0, TimeSpan.FromHours(7)), history.LastCompletedAt);
+        Assert.Equal(
+            [
+                (TadssHistoryEventType.CANCELLED, new DateTimeOffset(CreatedAt.AddDays(-3).AddHours(1))),
+                (TadssHistoryEventType.PAYMENT_EXPIRED, new DateTimeOffset(CreatedAt.AddDays(-5).AddMinutes(10))),
+                (TadssHistoryEventType.COMPLETED, new DateTimeOffset(2026, 10, 30, 20, 0, 0, TimeSpan.FromHours(7)))
+            ],
+            history.Events!.Select(e => (e.Type, e.OccurredAt)));
 
         var schema = TadssContractFiles.Evaluate(TadssContractFiles.DecisionRequest, JsonSerializer.Serialize(request, TadssJson.Options));
         Assert.True(schema.IsValid, TadssContractFiles.Describe(schema));

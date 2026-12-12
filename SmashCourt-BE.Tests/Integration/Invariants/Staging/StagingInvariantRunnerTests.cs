@@ -122,12 +122,12 @@ public sealed class StagingInvariantRunnerTests(PostgreSqlIntegrationFixture fix
             $"('{decisionId}', '{reservationId}', '{role}', '{createdAt:yyyy-MM-ddTHH:mm:ss}Z');");
 
     private void ReplyFound(Guid decisionId) =>
-        _tadss.Given(Request.Create().WithPath($"/api/v2/decisions/{decisionId}").UsingGet())
+        _tadss.Given(Request.Create().WithPath($"/api/v3/decisions/{decisionId}").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
                 .WithBody($$"""{"decisionId":"{{decisionId}}"}"""));
 
     private void ReplyMissing(Guid decisionId) =>
-        _tadss.Given(Request.Create().WithPath($"/api/v2/decisions/{decisionId}").UsingGet())
+        _tadss.Given(Request.Create().WithPath($"/api/v3/decisions/{decisionId}").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(404).WithHeader("Content-Type", "application/problem+json")
                 .WithBody("""{"title":"Not found","status":404,"code":"DECISION_NOT_FOUND"}"""));
 

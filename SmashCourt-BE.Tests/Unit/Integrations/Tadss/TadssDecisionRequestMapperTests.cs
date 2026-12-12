@@ -5,11 +5,13 @@ using SmashCourt_BE.Configurations;
 using SmashCourt_BE.Helpers;
 using SmashCourt_BE.Integrations.Tadss;
 using SmashCourt_BE.Integrations.Tadss.DTOs;
+using SmashCourt_BE.Models.Enums;
 using SmashCourt_BE.Models.ViewModels;
+using SmashCourt_BE.Services.Deposit;
 
 namespace SmashCourt_BE.Tests.Unit.Integrations.Tadss;
 
-/// <summary>BE-UT-02 và BE-UT-12 (phần request): ánh xạ booking sang request v2, thời gian luôn có offset và đúng thời điểm.</summary>
+/// <summary>BE-UT-02 và BE-UT-12 (phần request): ánh xạ booking sang request v3, thời gian luôn có offset và đúng thời điểm.</summary>
 [Trait("Category", TestCategories.Booking)]
 [Trait("Category", TestCategories.Tadss)]
 [Trait("Catalog", "BE-UT-02")]
@@ -23,7 +25,7 @@ public class TadssDecisionRequestMapperTests
     private static readonly Guid CourtType = Guid.Parse("c0a8012e-0000-4000-8000-0000000000bb");
 
     private static readonly TadssSettings Settings = new() { BranchTimeZone = "Asia/Ho_Chi_Minh" };
-    private static readonly CustomerHistorySummary EmptyHistory = new(0, 0, 0, 0, 0, null);
+    private static readonly CustomerHistorySummary EmptyHistory = new(0, 0, 0, 0, 0, null, []);
 
     private static BookingDecisionSnapshot Snapshot(
         DateTime? createdAt = null,
@@ -96,7 +98,7 @@ public class TadssDecisionRequestMapperTests
     [Fact]
     public void Map_WhenHistoryGiven_CopiesCountsAndKeepsEvenZeroCounts()
     {
-        var request = Map(Snapshot(), new CustomerHistorySummary(12, 1, 2, 3, 4, null));
+        var request = Map(Snapshot(), new CustomerHistorySummary(12, 1, 2, 3, 4, null, []));
 
         var history = request.Customer.History!;
         Assert.Equal(12, history.CompletedCount);
@@ -127,12 +129,12 @@ public class TadssDecisionRequestMapperTests
     public void Map_WhenCalledTwiceWithSameInput_ProducesIdenticalJson()
     {
         var snapshot = Snapshot(tierRank: 3, promotionCode: "WINTER");
-        var history = new CustomerHistorySummary(5, 1, 0, 2, 0, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc));
+        var history = new CustomerHistorySummary(5, 1, 0, 2, 0, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc), []);
 
         Assert.Equal(Serialize(Map(snapshot, history)), Serialize(Map(snapshot, history)));
     }
 
-    // ── Hợp lệ theo schema v2 ────────────────────────────────────────────────────
+    // ── Hợp lệ theo schema v3 ────────────────────────────────────────────────────
 
     [Theory]
     [InlineData(false)]
@@ -148,7 +150,12 @@ public class TadssDecisionRequestMapperTests
                 new BookingDecisionCourt(CourtB, CourtType, new DateOnly(2026, 11, 20), new TimeOnly(18, 0), new TimeOnly(20, 0), 100m)
             ]);
         var history = withOptionalParts
-            ? new CustomerHistorySummary(12, 1, 2, 1, 0, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc))
+            ? new CustomerHistorySummary(12, 1, 2, 1, 0, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc),
+            [
+                new CustomerHistoryEvent(CustomerHistoryEventType.COMPLETED, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc), Guid.NewGuid()),
+                new CustomerHistoryEvent(CustomerHistoryEventType.LATE_CANCELLED, new DateTime(2026, 10, 28, 3, 30, 0, DateTimeKind.Utc).AddTicks(1230), Guid.NewGuid()),
+                new CustomerHistoryEvent(CustomerHistoryEventType.NO_SHOW, new DateTime(2026, 10, 20, 14, 0, 0, DateTimeKind.Utc), Guid.NewGuid())
+            ])
             : EmptyHistory;
 
         var json = Serialize(Map(snapshot, history));
@@ -164,7 +171,7 @@ public class TadssDecisionRequestMapperTests
     public void Map_WhenSerialized_EveryTimeFieldCarriesAnOffset()
     {
         var snapshot = Snapshot();
-        var json = JsonNode.Parse(Serialize(Map(snapshot, new CustomerHistorySummary(1, 0, 0, 0, 0, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc)))))!;
+        var json = JsonNode.Parse(Serialize(Map(snapshot, new CustomerHistorySummary(1, 0, 0, 0, 0, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc), []))))!;
 
         string[] values =
         [
@@ -210,7 +217,7 @@ public class TadssDecisionRequestMapperTests
     {
         var lastCompleted = new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc); // 20:00 giờ VN
 
-        var request = Map(Snapshot(), new CustomerHistorySummary(1, 0, 0, 0, 0, lastCompleted));
+        var request = Map(Snapshot(), new CustomerHistorySummary(1, 0, 0, 0, 0, lastCompleted, []));
 
         var value = request.Customer.History!.LastCompletedAt!.Value;
         Assert.Equal(new DateTimeOffset(lastCompleted), value);
@@ -239,5 +246,125 @@ public class TadssDecisionRequestMapperTests
         var local = DateTime.SpecifyKind(new DateTime(2026, 11, 18, 9, 15, 0), DateTimeKind.Unspecified);
 
         Assert.Throws<ArgumentException>(() => Map(Snapshot(createdAt: local)));
+    }
+
+    // ── Sự kiện có ngày (contract v3) ────────────────────────────────────────────
+
+    private static CustomerHistorySummary HistoryWith(params CustomerHistoryEvent[] events) =>
+        new(events.Count(e => e.Type == CustomerHistoryEventType.COMPLETED), events.Count(e => e.Type == CustomerHistoryEventType.NO_SHOW),
+            events.Count(e => e.Type == CustomerHistoryEventType.CANCELLED), events.Count(e => e.Type == CustomerHistoryEventType.LATE_CANCELLED),
+            events.Count(e => e.Type == CustomerHistoryEventType.PAYMENT_EXPIRED), null, events);
+
+    [Fact]
+    public void Map_WhenHistoryHasEvents_KeepsTheirOrderAndTypesAndShowsBranchOffsetOfTheSameInstant()
+    {
+        var newer = new DateTime(2026, 11, 10, 2, 0, 0, DateTimeKind.Utc).AddTicks(4560);
+        var older = new DateTime(2026, 11, 3, 14, 0, 0, DateTimeKind.Utc);
+
+        var request = Map(Snapshot(), HistoryWith(
+            new CustomerHistoryEvent(CustomerHistoryEventType.PAYMENT_EXPIRED, newer, Guid.NewGuid()),
+            new CustomerHistoryEvent(CustomerHistoryEventType.NO_SHOW, older, Guid.NewGuid())));
+
+        var events = request.Customer.History!.Events!;
+        Assert.Equal([TadssHistoryEventType.PAYMENT_EXPIRED, TadssHistoryEventType.NO_SHOW], events.Select(e => e.Type));
+        Assert.Equal([new DateTimeOffset(newer), new DateTimeOffset(older)], events.Select(e => e.OccurredAt));
+        Assert.All(events, e => Assert.Equal(TimeSpan.FromHours(7), e.OccurredAt.Offset));
+        var json = JsonNode.Parse(Serialize(request))!["customer"]!["history"]!["events"]!.AsArray();
+        Assert.Equal("PAYMENT_EXPIRED", json[0]!["type"]!.GetValue<string>());
+        Assert.Equal("2026-11-10T09:00:00.000456+07:00", json[0]!["occurredAt"]!.GetValue<string>());
+        Assert.Equal("2026-11-03T21:00:00+07:00", json[1]!["occurredAt"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(CustomerHistoryEventType.COMPLETED, "COMPLETED")]
+    [InlineData(CustomerHistoryEventType.NO_SHOW, "NO_SHOW")]
+    [InlineData(CustomerHistoryEventType.LATE_CANCELLED, "LATE_CANCELLED")]
+    [InlineData(CustomerHistoryEventType.CANCELLED, "CANCELLED")]
+    [InlineData(CustomerHistoryEventType.PAYMENT_EXPIRED, "PAYMENT_EXPIRED")]
+    public void Map_WhenEventOfEachType_WritesTheContractName(CustomerHistoryEventType type, string expected)
+    {
+        var request = Map(Snapshot(), HistoryWith(new CustomerHistoryEvent(type, new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid())));
+
+        var json = Serialize(request);
+
+        Assert.Equal(expected, JsonNode.Parse(json)!["customer"]!["history"]!["events"]![0]!["type"]!.GetValue<string>());
+        var result = TadssContractFiles.Evaluate(TadssContractFiles.DecisionRequest, json);
+        Assert.True(result.IsValid, TadssContractFiles.Describe(result));
+    }
+
+    [Fact]
+    public void Map_WhenEveryEventTypeIsDefined_HasAContractCounterpart()
+    {
+        Assert.Equal(
+            Enum.GetNames<CustomerHistoryEventType>().Order(StringComparer.Ordinal),
+            Enum.GetNames<TadssHistoryEventType>().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Map_WhenNoEvents_OmitsTheEventsKeyLikeARequestWithoutDatedHistory()
+    {
+        var request = Map(Snapshot(), new CustomerHistorySummary(3, 0, 0, 0, 0, new DateTime(2026, 11, 2, 13, 0, 0, DateTimeKind.Utc), []));
+
+        Assert.Null(request.Customer.History!.Events);
+        Assert.False(JsonNode.Parse(Serialize(request))!["customer"]!["history"]!.AsObject().ContainsKey("events"));
+    }
+
+    [Trait("Catalog", "BE-UT-12")]
+    [Fact]
+    public void Map_WhenPlayEndedAt2330VietnamOnNewYearsEve_SendsThatLocalTimeWithOffset()
+    {
+        var entries = new[]
+        {
+            new CustomerHistoryEntry(Guid.NewGuid(), BookingStatus.COMPLETED, null, null, new DateOnly(2026, 12, 31), new TimeOnly(23, 30), false, null)
+        };
+        var history = CustomerHistoryCalculator.Calculate(entries, new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+
+        var request = Map(Snapshot(createdAt: new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc)), history);
+
+        var occurredAt = Assert.Single(request.Customer.History!.Events!).OccurredAt;
+        Assert.Equal(new DateTimeOffset(2026, 12, 31, 16, 30, 0, TimeSpan.Zero), occurredAt);
+        Assert.Equal("2026-12-31T23:30:00+07:00", JsonNode.Parse(Serialize(request))!["customer"]!["history"]!["events"]![0]!["occurredAt"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Map_WhenTwentyFiveBookingsInHistory_SendsTwentyEventsValidAgainstSchema()
+    {
+        var entries = Enumerable.Range(1, 25)
+            .Select(day => new CustomerHistoryEntry(Guid.NewGuid(), day % 3 == 0 ? BookingStatus.NO_SHOW : BookingStatus.COMPLETED, null, null,
+                new DateOnly(2026, 10, day), new TimeOnly(21, 0), false, null))
+            .ToList();
+        var created = new DateTime(2026, 11, 18, 2, 15, 0, DateTimeKind.Utc);
+
+        var json = Serialize(Map(Snapshot(createdAt: created), CustomerHistoryCalculator.Calculate(entries, created)));
+
+        var node = JsonNode.Parse(json)!["customer"]!["history"]!;
+        Assert.Equal(20, node["events"]!.AsArray().Count);
+        Assert.Equal(25, node["completedCount"]!.GetValue<int>() + node["noShowCount"]!.GetValue<int>());
+        var result = TadssContractFiles.Evaluate(TadssContractFiles.DecisionRequest, json);
+        Assert.True(result.IsValid, TadssContractFiles.Describe(result));
+    }
+
+    [Fact]
+    public void Map_WhenSameHistoryReadInAnyOrder_ProducesByteIdenticalJson()
+    {
+        // Lần thử lại và lần gọi lại cùng khóa chống trùng phải gửi đúng cùng nội dung, kể cả khi DB trả các dòng theo thứ tự khác
+        var at = new DateTime(2026, 11, 1, 5, 0, 0, DateTimeKind.Utc);
+        var entries = new List<CustomerHistoryEntry>
+        {
+            new(Guid.NewGuid(), BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED, at, null, null, false, null),
+            new(Guid.NewGuid(), BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED, at, null, null, false, null),
+            new(Guid.NewGuid(), BookingStatus.CANCELLED_REFUNDED, BookingCancelReason.CUSTOMER_CANCELLED, at, null, null, true, 50m),
+            new(Guid.NewGuid(), BookingStatus.COMPLETED, null, null, new DateOnly(2026, 11, 1), new TimeOnly(12, 0), false, null),
+            new(Guid.NewGuid(), BookingStatus.NO_SHOW, null, null, new DateOnly(2026, 10, 30), new TimeOnly(19, 0), false, null)
+        };
+        var snapshot = Snapshot(tierRank: 2);
+        var expected = Serialize(Map(snapshot, CustomerHistoryCalculator.Calculate(entries, snapshot.CreatedAt)));
+
+        var rng = new Random(7);
+        for (var round = 0; round < 20; round++)
+        {
+            var shuffled = entries.OrderBy(_ => rng.Next()).ToList();
+            Assert.Equal(expected, Serialize(Map(snapshot, CustomerHistoryCalculator.Calculate(shuffled, snapshot.CreatedAt))));
+        }
     }
 }

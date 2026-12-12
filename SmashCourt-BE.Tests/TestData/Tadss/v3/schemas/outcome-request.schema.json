@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tadss.local/schemas/v2/outcome-request.schema.json",
-  "title": "OutcomeRequest v2",
-  "description": "Body của POST /api/v2/decisions/{decisionId}/outcome — INTEGRATION_SPEC §3.7; occurredAt bắt buộc có offset.",
+  "$id": "https://tadss.local/schemas/v3/outcome-request.schema.json",
+  "title": "OutcomeRequest v3",
+  "description": "Body của POST /api/v3/decisions/{decisionId}/outcome — INTEGRATION_SPEC §3.7; occurredAt bắt buộc có offset.",
   "type": "object",
   "additionalProperties": false,
   "required": ["outcome", "occurredAt"],

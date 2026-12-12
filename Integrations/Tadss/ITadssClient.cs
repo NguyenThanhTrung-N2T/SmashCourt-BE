@@ -3,7 +3,7 @@ using SmashCourt_BE.Integrations.Tadss.DTOs;
 namespace SmashCourt_BE.Integrations.Tadss;
 
 /// <summary>
-/// Client gọi TADSS Decision Runtime v2. Lỗi của TADSS (timeout, mạng, HTTP, body hỏng) trả về trong
+/// Client gọi TADSS Decision Runtime (contract v3). Lỗi của TADSS (timeout, mạng, HTTP, body hỏng) trả về trong
 /// <see cref="TadssCallResult{T}"/>, không ném exception; chỉ việc caller hủy <c>CancellationToken</c> mới ném
 /// <see cref="OperationCanceledException"/> (không bị tính là timeout, không thử lại).
 /// </summary>

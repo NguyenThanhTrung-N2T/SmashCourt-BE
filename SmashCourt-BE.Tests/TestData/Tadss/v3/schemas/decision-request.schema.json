@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tadss.local/schemas/v2/decision-request.schema.json",
-  "title": "DecisionRequest v2",
-  "description": "POST /api/v2/decisions — INTEGRATION_SPEC §3.3",
+  "$id": "https://tadss.local/schemas/v3/decision-request.schema.json",
+  "title": "DecisionRequest v3",
+  "description": "POST /api/v3/decisions — INTEGRATION_SPEC §3.3",
   "type": "object",
   "additionalProperties": false,
   "required": ["reservationId", "branchId", "branchTimeZone", "items", "customer", "totalPrice", "currency", "channel", "requestedAt"],
@@ -60,7 +60,18 @@
         "cancelledCount": { "$ref": "#/$defs/count" },
         "lateCancelledCount": { "$ref": "#/$defs/count" },
         "paymentExpiredCount": { "$ref": "#/$defs/count" },
-        "lastCompletedAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] }
+        "lastCompletedAt": { "oneOf": [{ "$ref": "#/$defs/dateTime" }, { "type": "null" }] },
+        "events": { "oneOf": [{ "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/historyEvent" } }, { "type": "null" }] }
+      }
+    },
+    "historyEvent": {
+      "description": "Sự kiện có ngày, mới nhất trước. Runtime kiểm thêm (không biểu diễn được ở schema): thứ tự thời điểm không tăng (cùng thời điểm được phép), occurredAt trước requestedAt, số sự kiện mỗi loại không vượt bộ đếm cùng loại (COMPLETED ↔ completedCount, NO_SHOW ↔ noShowCount, LATE_CANCELLED ↔ lateCancelledCount, CANCELLED ↔ cancelledCount, PAYMENT_EXPIRED ↔ paymentExpiredCount).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "occurredAt"],
+      "properties": {
+        "type": { "enum": ["COMPLETED", "NO_SHOW", "LATE_CANCELLED", "CANCELLED", "PAYMENT_EXPIRED"] },
+        "occurredAt": { "$ref": "#/$defs/dateTime" }
       }
     },
     "demand": {

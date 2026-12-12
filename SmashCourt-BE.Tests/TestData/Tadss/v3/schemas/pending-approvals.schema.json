@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tadss.local/schemas/v2/pending-approvals.schema.json",
-  "title": "PendingApprovals v2",
-  "description": "Response 200 của GET /api/v2/decisions/pending-approvals — INTEGRATION_SPEC §3.5: một trang hàng chờ duyệt (page ≥ 1, pageSize 1..100).",
+  "$id": "https://tadss.local/schemas/v3/pending-approvals.schema.json",
+  "title": "PendingApprovals v3",
+  "description": "Response 200 của GET /api/v3/decisions/pending-approvals — INTEGRATION_SPEC §3.5: một trang hàng chờ duyệt (page ≥ 1, pageSize 1..100).",
   "type": "object",
   "additionalProperties": false,
   "required": ["items", "page", "pageSize", "totalItems", "totalPages", "hasNext", "hasPrev"],

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
 using SmashCourt_BE.Services.Deposit;
 using Microsoft.EntityFrameworkCore;
 using SmashCourt_BE.Helpers;
@@ -11,7 +13,7 @@ namespace SmashCourt_BE.Tests.Integration;
 /// Đối chiếu lịch sử khách do BE tính (repository + calculator) với truy vấn Phase 5
 /// <c>export_smashcourt_bookings.sql</c> trên cùng dữ liệu: mỗi booking của khách là một "điểm kiểm" với
 /// <c>created_at</c> riêng, nên mọi quy tắc thời gian (so nghiêm ngặt, đổi giờ VN sang UTC, ranh giới nửa đêm)
-/// đều bị so với bản gốc. Chỉ chạy khi có thư mục TADSS-Runtime cạnh repo BE (máy dev); trên CI bỏ qua.
+/// đều bị so với bản gốc; so cả số đếm lẫn 20 sự kiện có ngày gần nhất (thứ tự, khóa phụ khi trùng thời điểm). Chỉ chạy khi có thư mục TADSS-Runtime cạnh repo BE (máy dev); trên CI bỏ qua.
 /// </summary>
 [Trait("Category", "Integration")]
 [Trait("Catalog", "BE-UT-09")]
@@ -22,6 +24,16 @@ public sealed class CustomerHistoryPhase5EquivalenceTests(PostgreSqlIntegrationF
 
     private sealed record Probe(Guid Id, DateTime CreatedAt);
 
+    // Các lý do hủy không do khách; BE ghi SYSTEM cho cả hết hạn duyệt, TADSS từ chối và dọn đơn nên chỉ lý do hủy phân biệt được
+    private static readonly (CancelSourceEnum Source, BookingCancelReason Reason)[] NotCustomerCancellations =
+    [
+        (CancelSourceEnum.STAFF, BookingCancelReason.STAFF_CANCELLED),
+        (CancelSourceEnum.SYSTEM, BookingCancelReason.APPROVAL_EXPIRED),
+        (CancelSourceEnum.SYSTEM, BookingCancelReason.POLICY_REJECTED),
+        (CancelSourceEnum.SYSTEM, BookingCancelReason.SYSTEM_CLEANUP),
+        (CancelSourceEnum.STAFF, BookingCancelReason.APPROVAL_REJECTED)
+    ];
+
     [Fact]
     public async Task Calculate_WhenComparedWithPhase5ExportSql_GivesSameCountsAtEveryBooking()
     {
@@ -31,14 +43,20 @@ public sealed class CustomerHistoryPhase5EquivalenceTests(PostgreSqlIntegrationF
 
         var customer = await Seeder.SeedCustomerAsync();
         var probes = await SeedMixedHistoryAsync(customer, new Random(20261020));
+        probes.AddRange(await SeedSameInstantHistoryAsync(customer));
 
         var expectedRows = await Phase5ExportSql.RunAsync(DbContext, sqlPath, probes.Select(p => p.Id).ToHashSet());
         var historyColumns = new[] { "history_completed", "history_no_show", "history_cancelled", "history_late_cancelled", "history_payment_expired" };
         var expected = expectedRows.ToDictionary(row => row.Key, row => historyColumns.Select(c => (int)(long)row.Value[c]!).ToArray());
 
+        var expectedEvents = expectedRows.ToDictionary(row => row.Key, row => ReadEvents((string)row.Value["history_events"]!));
+
         var repository = new CustomerHistoryRepository(DbContext);
         var mismatches = new List<string>();
+        var eventMismatches = new List<string>();
         var totals = new int[5];
+        var probesAtTheCap = 0;
+        var probesWithTies = 0;
         foreach (var probe in probes)
         {
             var entries = await repository.GetEntriesAsync(customer.Id, probe.Id);
@@ -53,13 +71,85 @@ public sealed class CustomerHistoryPhase5EquivalenceTests(PostgreSqlIntegrationF
             var expectedCounts = expected[probe.Id];
             if (!expectedCounts.SequenceEqual(actualCounts))
                 mismatches.Add($"{probe.CreatedAt:O}: SQL=[{string.Join(",", expectedCounts)}] BE=[{string.Join(",", actualCounts)}]");
+
+            var actualEvents = actual.Events.Select(e => (e.Type.ToString(), e.OccurredAtUtc)).ToList();
+            if (!expectedEvents[probe.Id].SequenceEqual(actualEvents))
+                eventMismatches.Add($"{probe.CreatedAt:O}: SQL=[{Describe(expectedEvents[probe.Id])}] BE=[{Describe(actualEvents)}]");
+            if (actual.Events.Count == CustomerHistoryCalculator.MaxEvents && actualCounts.Sum() > CustomerHistoryCalculator.MaxEvents)
+                probesAtTheCap++;
+            if (actual.Events.Zip(actual.Events.Skip(1)).Any(pair => pair.First.OccurredAtUtc == pair.Second.OccurredAtUtc))
+                probesWithTies++;
         }
 
         Assert.True(mismatches.Count == 0,
             $"{mismatches.Count}/{probes.Count} điểm kiểm lệch (completed, no_show, cancelled, late, payment_expired):\n{string.Join("\n", mismatches.Take(10))}");
         // Dữ liệu phải đủ đa dạng để phép so sánh có ý nghĩa: mọi ô đều có giá trị khác 0 ở ít nhất một điểm kiểm
         Assert.All(totals, total => Assert.True(total > 0, $"Một ô chưa được phủ: [{string.Join(",", totals)}]"));
+
+        // Sự kiện có ngày: bản export chọn đúng 20 sự kiện như BE, cùng thứ tự kể cả khi trùng thời điểm
+        Assert.True(eventMismatches.Count == 0,
+            $"{eventMismatches.Count}/{probes.Count} điểm kiểm lệch sự kiện:\n{string.Join("\n", eventMismatches.Take(5))}");
+        Assert.True(probesAtTheCap > 0, "Chưa có điểm kiểm nào nhiều hơn 20 sự kiện");
+        Assert.True(probesWithTies > 0, "Chưa có điểm kiểm nào có hai sự kiện cùng thời điểm");
     }
+
+    // Sau toàn bộ lịch sử ngẫu nhiên: năm đơn kết thúc đúng cùng một thời điểm (giờ kết thúc chơi = lúc hủy), để so khóa phụ
+    // (tên loại rồi id đơn) giữa BE và bản export ở đầu danh sách 20 sự kiện; cùng thời điểm đó thêm bốn đơn hủy không do khách mà
+    // BE ghi cancel_source SYSTEM hoặc STAFF: cả hai phía đều không được tính (phân loại theo lý do hủy, không theo nguồn hủy)
+    private async Task<List<Probe>> SeedSameInstantHistoryAsync(User customer)
+    {
+        var seed = await Seeder.SeedBranchWithCourtAsync();
+        var playDate = FirstPlayDate.AddDays(BookingCount + 5);
+        var playEnd = new TimeOnly(20, 0);
+        var instant = DateTimeHelper.ToUtcFromVietnam(playDate, playEnd);
+        var createdAt = instant.AddDays(-10);
+        var probes = new List<Probe>();
+
+        async Task<Booking> AddAsync(BookingStatus status, BookingCancelReason? reason, CancelSourceEnum? source)
+        {
+            var booking = TestDataSeeder.NewBooking(seed.Branch.Id, customer.Id, status, createdAt);
+            booking.CancelReason = reason;
+            booking.CancelSource = source;
+            if (reason != null)
+                booking.CancelledAt = instant;
+            DbContext.Bookings.Add(booking);
+            DbContext.BookingCourts.Add(TestDataSeeder.NewBookingCourt(
+                booking.Id, seed.Court.Id, playDate, playEnd.AddMinutes(-60), playEnd, isActive: false));
+            await DbContext.SaveChangesAsync();
+            probes.Add(new Probe(booking.Id, createdAt));
+            return booking;
+        }
+
+        await AddAsync(BookingStatus.COMPLETED, null, null);
+        await AddAsync(BookingStatus.COMPLETED, null, null);
+        await AddAsync(BookingStatus.NO_SHOW, null, null);
+        await AddAsync(BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED, CancelSourceEnum.SYSTEM);
+        var late = await AddAsync(BookingStatus.CANCELLED_REFUNDED, BookingCancelReason.CUSTOMER_CANCELLED, CancelSourceEnum.CUSTOMER);
+        await Seeder.SeedPaymentAsync(late, PaymentTxStatus.REFUNDED, 50m);
+        await AddAsync(BookingStatus.CANCELLED, BookingCancelReason.APPROVAL_EXPIRED, CancelSourceEnum.SYSTEM);
+        await AddAsync(BookingStatus.CANCELLED, BookingCancelReason.POLICY_REJECTED, CancelSourceEnum.SYSTEM);
+        await AddAsync(BookingStatus.CANCELLED, BookingCancelReason.SYSTEM_CLEANUP, CancelSourceEnum.SYSTEM);
+        await AddAsync(BookingStatus.CANCELLED, BookingCancelReason.APPROVAL_REJECTED, CancelSourceEnum.STAFF);
+
+        // Đơn đang xét tạo sau thời điểm đó: thấy cả năm sự kiện trùng thời điểm ở đầu danh sách
+        var probe = TestDataSeeder.NewBooking(seed.Branch.Id, customer.Id, BookingStatus.PENDING, instant.AddHours(1));
+        DbContext.Bookings.Add(probe);
+        await DbContext.SaveChangesAsync();
+        probes.Add(new Probe(probe.Id, probe.CreatedAt));
+        return probes;
+    }
+
+    // Cột history_events: [{"type": "...", "occurredAt": "...Z"}], mốc UTC tới micro giây
+    private static List<(string Type, DateTime OccurredAtUtc)> ReadEvents(string json) =>
+        JsonNode.Parse(json)!.AsArray()
+            .Select(item => (
+                item!["type"]!.GetValue<string>(),
+                DateTime.ParseExact(item["occurredAt"]!.GetValue<string>(), "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'",
+                    CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal)))
+            .ToList();
+
+    private static string Describe(IEnumerable<(string Type, DateTime OccurredAtUtc)> events) =>
+        string.Join(", ", events.Select(e => $"{e.Type}@{e.OccurredAtUtc:O}"));
 
     // Dựng lịch sử hỗn hợp; mốc created_at/cancelled_at của booking sau được đặt sát (trùng, ±1 µs, ±1 phút, ±1 giờ) mốc kết thúc của booking trước
     private async Task<List<Probe>> SeedMixedHistoryAsync(User customer, Random rng)
@@ -103,9 +193,8 @@ public sealed class CustomerHistoryPhase5EquivalenceTests(PostgreSqlIntegrationF
                     booking.CancelSource = rng.Next(2) == 0 ? CancelSourceEnum.CUSTOMER : CancelSourceEnum.LINK;
                     booking.CancelReason = BookingCancelReason.CUSTOMER_CANCELLED;
                     break;
-                case 5: // nhân viên hủy: không tính
-                    booking.CancelSource = CancelSourceEnum.STAFF;
-                    booking.CancelReason = BookingCancelReason.STAFF_CANCELLED;
+                case 5: // hủy không do khách, nguồn hủy như BE ghi: không tính (chọn theo vị trí, không rút thêm số ngẫu nhiên)
+                    (booking.CancelSource, booking.CancelReason) = NotCustomerCancellations[i % NotCustomerCancellations.Length];
                     break;
             }
 

@@ -1,6 +1,6 @@
 namespace SmashCourt_BE.Integrations.Tadss.DTOs;
 
-/// <summary>Body của <c>POST /api/v2/decisions</c> (decision-request.schema.json). Trường null không được ghi ra JSON.</summary>
+/// <summary>Body của <c>POST /api/v3/decisions</c> (decision-request.schema.json). Trường null không được ghi ra JSON.</summary>
 public class TadssDecisionRequestDto
 {
     /// <summary>Id booking của SmashCourt.</summary>
