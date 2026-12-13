@@ -130,9 +130,11 @@ namespace SmashCourt_BE.Repositories.IRepository
         // Mỗi hàm mở đầu bằng một câu cập nhật có điều kiện trạng thái (thua ⇒ trả false, không ghi gì thêm), rồi mới ghi hóa đơn,
         // slot lock, sân của đơn. Bắt buộc chạy trong transaction của caller; mọi mốc giờ là UTC.
 
-        // Đặt online, cọc thu qua VNPay: ghi mức cọc vào hóa đơn, đơn giữ PENDING. Trạng thái không đổi nên caller không được gọi lại
+        // Đặt online, cọc thu qua VNPay: ghi mức cọc vào hóa đơn và câu giải thích (null nếu cọc không bị nâng) vào đơn, đơn giữ PENDING.
+        // Trạng thái không đổi nên caller không được gọi lại
         Task<bool> ApplyPaymentRequiredAsync(
-            Guid bookingId, Guid? tadssDecisionId, decimal depositRate, decimal depositAmount, DepositSource depositSource, DateTime nowUtc);
+            Guid bookingId, Guid? tadssDecisionId, decimal depositRate, decimal depositAmount, DepositSource depositSource,
+            string? depositExplanation, DateTime nowUtc);
 
         // Đặt online, thu tại quầy: PENDING → CONFIRMED kèm token hủy, cọc 0, hóa đơn POSTPAID không hạn, xóa slot lock
         Task<bool> ConfirmWithoutOnlinePaymentAsync(

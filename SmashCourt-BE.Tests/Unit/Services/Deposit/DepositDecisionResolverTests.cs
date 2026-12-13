@@ -508,4 +508,82 @@ public class DepositDecisionResolverTests
 
         Assert.Equal(first with { ApprovalReasons = [] }, second with { ApprovalReasons = [] });
     }
+
+    // ───────────────────────── Câu giải thích mức cọc bị nâng ─────────────────────────
+
+    private static readonly TadssRiskAssessmentDto RaisedRisk = new()
+    {
+        BaseDepositRate = 0.5m, RiskScore = 0.31m, AdverseCount = 1, SettledCount = 14,
+        LastAdverseAt = new DateTimeOffset(2026, 11, 3, 21, 0, 0, TimeSpan.FromHours(7)), CompletionsToBaseRate = 4
+    };
+
+    private const string RaisedSentence =
+        "Cọc 80 % (mức thường 50 %) vì bạn có 1 lần không đến hoặc hủy sát giờ, gần nhất ngày 03/11/2026. Đến chơi đầy đủ thêm 4 lần nữa thì cọc về mức thường.";
+
+    private static TadssCallResult<TadssDecisionResultDto> WithRisk(
+        TadssDecisionStatus status, TadssRiskAssessmentDto? risk, decimal? amount = null, decimal rate = 0.8m)
+    {
+        var result = Result(status, amount, rate, status == TadssDecisionStatus.NEED_APPROVAL ? DateTimeOffset.Parse("2026-11-20T20:30:00+07:00") : null);
+        result.RiskAssessment = risk;
+        return Ok(result);
+    }
+
+    [Fact]
+    public void Resolve_ApprovedWithARaisedDeposit_CarriesTheExplanation()
+    {
+        var decision = Resolve(WithRisk(TadssDecisionStatus.APPROVED, RaisedRisk, 160_000m), 200_000m, Min);
+
+        Assert.Equal(DepositBranch.TadssDeposit, decision.Branch);
+        Assert.Equal(RaisedSentence, decision.DepositExplanation);
+    }
+
+    [Fact]
+    public void Resolve_ApprovedWithoutRiskAssessment_HasNoExplanation() =>
+        Assert.Null(Resolve(WithRisk(TadssDecisionStatus.APPROVED, null, 160_000m), 200_000m, Min).DepositExplanation);
+
+    [Fact]
+    public void Resolve_ApprovedWhenTheDepositIsNotAboveTheBaseRate_HasNoExplanation() =>
+        Assert.Null(Resolve(WithRisk(TadssDecisionStatus.APPROVED, RaisedRisk, 100_000m, rate: 0.5m), 200_000m, Min).DepositExplanation);
+
+    [Fact]
+    public void Resolve_ApprovedBelowTheMinimum_ConfirmsWithoutOnlinePaymentAndHasNoExplanation()
+    {
+        // Cọc nâng nhưng dưới mức thanh toán online tối thiểu: khách không phải trả cọc nên không có gì để giải thích
+        var decision = Resolve(WithRisk(TadssDecisionStatus.APPROVED, RaisedRisk, 4_000m), 5_000m, Min);
+
+        Assert.Equal(DepositBranch.ConfirmWithoutOnlinePayment, decision.Branch);
+        Assert.Null(decision.DepositExplanation);
+    }
+
+    [Fact]
+    public void Resolve_ApprovedButTheDepositExceedsTheOrder_FallsBackWithoutExplanation()
+    {
+        var decision = Resolve(WithRisk(TadssDecisionStatus.APPROVED, RaisedRisk, 300_000m), 200_000m, Min);
+
+        Assert.Equal(DepositBranch.FullPaymentFallback, decision.Branch);
+        Assert.Null(decision.DepositExplanation);
+    }
+
+    [Theory]
+    [InlineData(TadssDecisionStatus.NEED_APPROVAL)]
+    [InlineData(TadssDecisionStatus.REJECTED)]
+    public void Resolve_NeedApprovalOrRejectedEvenWithRiskAssessment_HasNoExplanation(TadssDecisionStatus status) =>
+        Assert.Null(Resolve(WithRisk(status, RaisedRisk), 200_000m, Min).DepositExplanation);
+
+    [Fact]
+    public void Resolve_WhenTheFlagIsOffOrTadssFails_HasNoExplanation()
+    {
+        Assert.Null(Resolve(null, 200_000m, Min).DepositExplanation);
+        Assert.Null(Resolve(Failure(TadssFailureKind.Timeout), 200_000m, Min).DepositExplanation);
+        Assert.Null(Resolve(Failure(TadssFailureKind.Http, 503), 200_000m, Min).DepositExplanation);
+    }
+
+    [Fact]
+    public void Resolve_KeepsTheExplanationWhenTheResolverStampsTheReceiptMoment()
+    {
+        var decision = Resolve(WithRisk(TadssDecisionStatus.APPROVED, RaisedRisk, 160_000m), 200_000m, Min);
+
+        Assert.Equal(DecidedAt, decision.DecidedAtUtc);
+        Assert.NotNull(decision.DepositExplanation);
+    }
 }

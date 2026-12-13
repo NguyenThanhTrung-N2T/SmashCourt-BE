@@ -895,6 +895,7 @@ CREATE TABLE public.bookings (
     cancel_reason public.booking_cancel_reason,
     tadss_outcome_reported_at timestamp with time zone,
     cancel_refund_percent numeric(5,2),
+    deposit_explanation text,
     CONSTRAINT chk_bookings_approval_resolution CHECK (((approval_result IS NULL) = (approval_resolved_at IS NULL))),
     CONSTRAINT chk_bookings_cancel_reason CHECK (((cancel_reason IS NULL) OR (status = ANY (ARRAY['CANCELLED'::public.booking_status, 'CANCELLED_PENDING_REFUND'::public.booking_status, 'CANCELLED_REFUNDED'::public.booking_status])))),
     CONSTRAINT chk_bookings_cancel_refund_percent CHECK (((cancel_refund_percent IS NULL) OR ((cancel_refund_percent >= (0)::numeric) AND (cancel_refund_percent <= (100)::numeric) AND (status = ANY (ARRAY['CANCELLED'::public.booking_status, 'CANCELLED_PENDING_REFUND'::public.booking_status, 'CANCELLED_REFUNDED'::public.booking_status]))))),
@@ -905,6 +906,13 @@ CREATE TABLE public.bookings (
 
 
 ALTER TABLE public.bookings OWNER TO neondb_owner;
+
+--
+-- Name: COLUMN bookings.deposit_explanation; Type: COMMENT; Schema: public; Owner: neondb_owner
+--
+
+COMMENT ON COLUMN public.bookings.deposit_explanation IS 'Câu giải thích vì sao cọc cao hơn mức thường (BE soạn từ riskAssessment lúc đặt sân); NULL khi cọc không bị nâng theo rủi ro';
+
 
 --
 -- Name: branch_court_types; Type: TABLE; Schema: public; Owner: neondb_owner

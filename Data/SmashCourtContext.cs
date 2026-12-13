@@ -478,6 +478,7 @@ namespace SmashCourt_BE.Data
                 e.Property(x => x.CancelReason).HasColumnName("cancel_reason");
                 e.Property(x => x.TadssOutcomeReportedAt).HasColumnName("tadss_outcome_reported_at");
                 e.Property(x => x.CancelRefundPercent).HasColumnName("cancel_refund_percent").HasPrecision(5, 2);
+                e.Property(x => x.DepositExplanation).HasColumnName("deposit_explanation");
 
                 e.HasOne(x => x.Branch).WithMany(x => x.Bookings).HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Restrict);
                 e.HasOne(x => x.Invoice).WithOne(x => x.Booking).HasForeignKey<Invoice>(x => x.BookingId).OnDelete(DeleteBehavior.Restrict);

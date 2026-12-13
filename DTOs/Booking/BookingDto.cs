@@ -35,6 +35,8 @@ namespace SmashCourt_BE.DTOs.Booking
         public decimal? RemainingAmount { get; set; }
         public string? DepositSource { get; set; }
         public DateTime? ApprovalExpiresAt { get; set; }
+        // Câu giải thích vì sao cọc cao hơn mức thường, soạn lúc đặt và giữ cả khi đơn bị hủy; null khi cọc không bị nâng theo rủi ro
+        public string? DepositExplanation { get; set; }
         // Lý do cần duyệt: chỉ endpoint của nhân viên; endpoint của khách luôn null
         public string? ApprovalReasonCode { get; set; }
         public List<string>? ApprovalReasons { get; set; }

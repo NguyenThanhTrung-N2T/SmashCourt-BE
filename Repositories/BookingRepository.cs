@@ -924,7 +924,8 @@ namespace SmashCourt_BE.Repositories
         }
 
         public async Task<bool> ApplyPaymentRequiredAsync(
-            Guid bookingId, Guid? tadssDecisionId, decimal depositRate, decimal depositAmount, DepositSource depositSource, DateTime nowUtc)
+            Guid bookingId, Guid? tadssDecisionId, decimal depositRate, decimal depositAmount, DepositSource depositSource,
+            string? depositExplanation, DateTime nowUtc)
         {
             EnsureInTransaction();
             EnsureUtc(nowUtc, nameof(nowUtc));
@@ -933,6 +934,7 @@ namespace SmashCourt_BE.Repositories
                 .Where(b => b.Id == bookingId && b.Status == BookingStatus.PENDING)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(b => b.TadssDecisionId, tadssDecisionId)
+                    .SetProperty(b => b.DepositExplanation, depositExplanation)
                     .SetProperty(b => b.UpdatedAt, nowUtc)) == 1;
             if (!won)
                 return false;

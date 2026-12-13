@@ -16,6 +16,8 @@ namespace SmashCourt_BE.DTOs.Booking
         public decimal? DepositAmount { get; set; }
         public decimal? RemainingAmount { get; set; }
         public string? DepositSource { get; set; }
+        /// <summary>Câu giải thích mức cọc đã lưu trên đơn; đơn chờ duyệt không có nên thường null</summary>
+        public string? DepositExplanation { get; set; }
         /// <summary>Hạn thanh toán cọc (cũng là hạn giữ chỗ tuyệt đối); null khi duyệt 0 % hoặc từ chối</summary>
         public DateTime? ExpiresAt { get; set; }
         public Guid? ResolvedBy { get; set; }

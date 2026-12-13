@@ -382,6 +382,7 @@ public class BookingApprovalService : IBookingApprovalService
             DepositAmount = deposit?.Amount,
             RemainingAmount = deposit?.RemainingAmount,
             DepositSource = deposit?.Source.ToString(),
+            DepositExplanation = booking.DepositExplanation,
             ExpiresAt = booking.Status == BookingStatus.PENDING ? booking.Invoice?.ExpiresAt : null,
             ResolvedBy = booking.ApprovalResolvedBy,
             ResolvedAt = booking.ApprovalResolvedAt

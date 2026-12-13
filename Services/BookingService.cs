@@ -552,6 +552,7 @@ namespace SmashCourt_BE.Services
                 DepositAmount = deposit?.Amount,
                 RemainingAmount = deposit?.RemainingAmount,
                 DepositSource = deposit?.Source.ToString(),
+                DepositExplanation = decision.DepositExplanation,
                 ApprovalExpiresAt = decision.ApprovalExpiresAtUtc
             };
         }
@@ -592,7 +593,7 @@ namespace SmashCourt_BE.Services
                     case DepositBranch.FullPaymentFallback:
                         won = await _bookingRepo.ApplyPaymentRequiredAsync(
                             bookingId, decision.TadssDecisionId, decision.DepositRate, decision.DepositAmount,
-                            RequireDepositSource(decision), decidedAt);
+                            RequireDepositSource(decision), decision.DepositExplanation, decidedAt);
                         if (won)
                         {
                             paymentLinkExpiresAt = NewBookingLinkExpiry(decidedAt, paymentExpiresAt);
@@ -1980,6 +1981,7 @@ namespace SmashCourt_BE.Services
             dto.RemainingAmount = deposit?.RemainingAmount;
             dto.DepositSource = deposit?.Source.ToString();
             dto.ApprovalExpiresAt = b.ApprovalExpiresAt;
+            dto.DepositExplanation = b.DepositExplanation;
             dto.ApprovalReasonCode = includeStaffOnlyFields ? b.ApprovalReasonCode : null;
             dto.ApprovalReasons = includeStaffOnlyFields ? b.ApprovalReasons?.ToList() : null;
             dto.CancelReason = b.CancelReason?.ToString();

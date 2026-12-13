@@ -52,7 +52,7 @@ public sealed class HttpDepositDtoJsonTests(PostgreSqlIntegrationFixture databas
             new[]
             {
                 "bookingId", "bookingCode", "status", "paymentUrl", "expiresAt", "paymentLinkExpiresAt", "finalTotal", "depositRate", "depositAmount",
-                "remainingAmount", "depositSource", "approvalExpiresAt"
+                "remainingAmount", "depositSource", "approvalExpiresAt", "depositExplanation"
             },
             data.EnumerateObject().Select(p => p.Name));
     }
@@ -64,7 +64,7 @@ public sealed class HttpDepositDtoJsonTests(PostgreSqlIntegrationFixture databas
 
         foreach (var key in new[]
                  {
-                     "depositRate", "depositAmount", "remainingAmount", "depositSource", "approvalExpiresAt", "approvalReasonCode",
+                     "depositRate", "depositAmount", "remainingAmount", "depositSource", "depositExplanation", "approvalExpiresAt", "approvalReasonCode",
                      "approvalReasons", "cancelReason", "cancelSource", "cancelledByName", "cancelledAt"
                  })
             Assert.Equal(JsonValueKind.Null, data.GetProperty(key).ValueKind);
@@ -92,5 +92,20 @@ public sealed class HttpDepositDtoJsonTests(PostgreSqlIntegrationFixture databas
         Assert.Equal("STAFF", data.GetProperty("cancelSource").GetString());
         Assert.Equal("Trần Thị Quản Lý", data.GetProperty("cancelledByName").GetString());
         Assert.Equal("18/11/2026 10:20:15", data.GetProperty("cancelledAt").GetString()); // giờ VN như mọi trường giờ của BookingDto
+    }
+
+    [Fact]
+    public async Task DepositExplanation_SerializesAsAPlainCamelCaseString()
+    {
+        const string sentence = "Cọc 80 % (mức thường 50 %) vì bạn có 1 lần không đến hoặc hủy sát giờ.";
+        var booking = await SerializeAsync(new BookingDto
+            { BookingCode = "BK", BranchName = "CN", Status = "PENDING", Source = "ONLINE", PaymentStatus = "UNPAID", DepositExplanation = sentence });
+        var online = await SerializeAsync(new OnlineBookingResponse { BookingCode = "BK", Status = "PENDING", DepositExplanation = sentence });
+        var approval = await SerializeAsync(new BookingApprovalResultDto { BookingCode = "BK", DepositExplanation = sentence });
+
+        Assert.Equal(sentence, booking.GetProperty("depositExplanation").GetString());
+        Assert.Equal(sentence, online.GetProperty("depositExplanation").GetString());
+        Assert.Equal(sentence, approval.GetProperty("depositExplanation").GetString());
+        Assert.Equal(JsonValueKind.Null, (await SerializeAsync(new BookingApprovalResultDto())).GetProperty("depositExplanation").ValueKind);
     }
 }

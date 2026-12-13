@@ -318,7 +318,7 @@ public class BookingServiceTests
             .Returns(new GatewayPaymentLink("https://vnpay.test/pay", "TX-ONLINE"));
         // Cờ TADSS tắt (mặc định của builder) ⇒ nhánh d: cọc 100 % của tổng sau giảm giá
         builder.BookingRepository.Setup(x => x.ApplyPaymentRequiredAsync(
-                bookingId, null, 1m, 360_000m, DepositSource.FULL_PAYMENT_FALLBACK, It.IsAny<DateTime>()))
+                bookingId, null, 1m, 360_000m, DepositSource.FULL_PAYMENT_FALLBACK, null, It.IsAny<DateTime>()))
             .ReturnsAsync(true);
 
         var result = await builder.Build().CreateOnlineAsync(

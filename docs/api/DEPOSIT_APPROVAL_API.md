@@ -115,6 +115,7 @@ Thêm vào `BookingDto` (mọi endpoint đang trả `BookingDto`) và `OnlineBoo
 | `remainingAmount` | number \| null | Như trên | `finalTotal − depositAmount`, tính trên `finalTotal` **hiện tại** của hóa đơn (gồm dịch vụ thêm sau). Số thu tại quầy khi checkout; số đã thu thực tế đọc từ `paymentStatus` |
 | `depositSource` | string \| null | Như trên | `TADSS` \| `MANAGER` \| `FULL_PAYMENT_FALLBACK`. Quyết định fallback của runtime TADSS (`APPROVED` 100 %, `fallbackUsed = true`) và `APPROVAL_WINDOW_UNAVAILABLE` đều là `TADSS` (INTEGRATION_SPEC §4.3). Nghĩa: **ai quyết định chính sách cọc** (TADSS, Manager, hay BE dùng dự phòng 100 % khi không có quyết định TADSS); **không** cho biết tiền đã thu hay cách thu: trạng thái tiền đọc từ `paymentStatus` và `remainingAmount`. Khi số tiền cần thu online dưới mức tối thiểu (a′, Mục 3.1): `depositRate = 0`, `depositAmount = 0`, `remainingAmount = finalTotal`, bất kể nguồn |
 | `approvalExpiresAt` | string \| null | Booking từng ở `PENDING_APPROVAL` | Hạn Manager duyệt (giờ VN, `dd/MM/yyyy HH:mm:ss`), lấy từ `approvalExpiresAt` của TADSS. Giữ lại sau khi duyệt/hủy để tra cứu |
+| `depositExplanation` | string \| null | Cọc cao hơn mức thường vì lịch sử của khách (TADSS trả `riskAssessment`) | Câu tiếng Việt cho **khách** biết vì sao cọc cao hơn và cần chơi đầy đủ thêm mấy lần để về mức thường, ví dụ "Cọc 80 % (mức thường 50 %) vì bạn có 1 lần không đến hoặc hủy sát giờ, gần nhất ngày 03/11/2026. Đến chơi đầy đủ thêm 4 lần nữa thì cọc về mức thường." BE soạn từ số liệu `riskAssessment` (không chép chuỗi `reasons` của TADSS), lưu cố định ở cột `bookings.deposit_explanation` cùng transaction ghi mức cọc nên ghi **ngày** (giờ VN, `dd/MM/yyyy`), không ghi "cách đây N ngày"; tỷ lệ lẻ in dấu phẩy ("53,33 %"); `completionsToBaseRate` null ⇒ "hơn 50 lần". `null` khi cọc không bị nâng (strategy khác, fallback 100 %, tắt cờ, TADSS lỗi), đơn chờ duyệt, đơn cọc dưới mức tối thiểu (xác nhận thu tại quầy), đơn tại quầy và đơn cũ. Giữ nguyên khi đơn bị hủy. Khách chủ đơn và nhân viên đúng chi nhánh cùng thấy câu này; FE hiện nguyên văn, không có thì không hiện gì |
 | `approvalReasonCode`, `approvalReasons` | string \| null, string[] \| null | Chỉ endpoint của **nhân viên** và hàng chờ, booking từng ở `PENDING_APPROVAL` | `reasonCode`/`reasons` của TADSS vì sao cần duyệt (Q6). Endpoint của khách luôn trả `null` |
 | `cancelReason` | string \| null | Booking đã hủy | `PAYMENT_EXPIRED` \| `APPROVAL_EXPIRED` \| `APPROVAL_REJECTED` \| `POLICY_REJECTED` \| `CUSTOMER_CANCELLED` \| `STAFF_CANCELLED` \| `SYSTEM_CLEANUP` (P6-04). FE hiển thị lý do hủy theo giá trị này |
 | `cancelSource` | string \| null | Booking đã hủy | Ai hủy (P6-31): `CUSTOMER` (khách hủy trong app) \| `LINK` (link hủy trong email) \| `STAFF` (nhân viên hủy hoặc Manager từ chối) \| `SYSTEM` (job hết hạn, dọn đơn dở dang, TADSS từ chối lúc đặt). Có cả ở đơn hủy trước Phase 6 (khi đó `cancelReason` là `null`). FE hiển thị "ai hủy" theo trường này, không tự suy từ `cancelReason` |
@@ -194,6 +195,7 @@ Request **không đổi** (`CreateOnlineBookingDto`); khách không bao giờ t�
 | `finalTotal` | number | Như hiện tại |
 | `depositRate`, `depositAmount`, `remainingAmount`, `depositSource` | xem 2.2 | `null` khi `PENDING_APPROVAL` |
 | `approvalExpiresAt` | string \| null | Có khi `PENDING_APPROVAL` |
+| `depositExplanation` | string \| null | **Mới**: xem 2.2; có ở nhánh (a) khi cọc bị nâng theo rủi ro, còn lại `null`; `retry-payment` (3.3) trả lại đúng câu đã lưu |
 
 Năm trường hợp (ví dụ cùng một request):
 
@@ -305,7 +307,7 @@ Lỗi khác của endpoint này giữ nguyên như hiện tại (`VALIDATION_ERR
 
 ### 3.2. Chi tiết và danh sách booking
 
-Không đổi route, request, policy; `BookingDto` thêm các trường ở 2.2.
+Không đổi route, request, policy; `BookingDto` thêm các trường ở 2.2 (kể cả `depositExplanation`: khách chủ đơn và nhân viên đúng chi nhánh thấy; khách khác không xem được đơn nên không thấy).
 
 | Endpoint | Ai | Thay đổi |
 | :--- | :--- | :--- |
@@ -511,7 +513,7 @@ Authorization: Bearer <accessToken>
 }
 ```
 
-Response thành công (HTTP 200, `BookingApprovalResultDto`). `expiresAt` trong ví dụ là 15 phút sau khi duyệt (Q2):
+Response thành công (HTTP 200, `BookingApprovalResultDto`). `expiresAt` trong ví dụ là 15 phút sau khi duyệt (Q2). `depositExplanation` (câu giải thích mức cọc, Mục 2.2) luôn `null` trên đơn thật vì đơn chờ duyệt không có `riskAssessment`:
 
 ```json
 {
@@ -528,6 +530,7 @@ Response thành công (HTTP 200, `BookingApprovalResultDto`). `expiresAt` trong 
     "depositAmount": 68400,
     "remainingAmount": 159600,
     "depositSource": "MANAGER",
+    "depositExplanation": null,
     "expiresAt": "18/11/2026 09:50:00",
     "resolvedBy": "7a1b2c3d-0000-4000-8000-00000000a001",
     "resolvedAt": "18/11/2026 09:35:00"
@@ -614,6 +617,7 @@ Response thành công (HTTP 200, cùng `BookingApprovalResultDto`):
     "depositAmount": null,
     "remainingAmount": null,
     "depositSource": null,
+    "depositExplanation": null,
     "expiresAt": null,
     "resolvedBy": "7a1b2c3d-0000-4000-8000-00000000a001",
     "resolvedAt": "18/11/2026 09:35:00"
@@ -866,5 +870,6 @@ Sau khi lần theo luồng thực tế FE → BE trên mã hiện có, nhóm ch�
 | P6-31 | `BookingDto` thêm `cancelSource` (ai hủy, mọi endpoint), `cancelledByName` (tên nhân viên hủy / Manager từ chối, chỉ endpoint nhân viên) và `cancelledAt` (thời điểm hủy, mọi endpoint) để hiển thị và tra cứu rõ ràng (chốt 31/10/2026) | 2.2, 3.2 |
 | P6-61 | Giờ đặt sân phải theo bước 30 phút, mỗi sân tối đa 12 giờ một lượt; sai ⇒ 400 `VALIDATION_ERROR`, câu ở `errors.Courts` (chốt 20/11/2026; lộ ra khi gọi API thẳng với đơn 20 phút làm số tiền cọc lẻ) | 5 (#2c) |
 | P6-62 | Mọi số tiền là số đồng nguyên: tiền sân tính theo tỷ lệ khung giờ làm tròn về đồng ở từng phần; giảm giá, cọc, tiền hoàn làm tròn nửa đồng lên (`MoneyHelper.RoundVnd`); giá sân và giá dịch vụ có phần lẻ ⇒ 400 `VALIDATION_ERROR` (chốt 28/11/2026; lộ ra khi khung giá dài hơn 30 phút hoặc giá lẻ làm cọc 100 % lẻ, VNPay từ chối ⇒ 500) | 3.4, 5 |
+| P6-88 | `depositExplanation` trên `BookingDto`, `OnlineBookingResponse` (đặt online, thanh toán lại) và `BookingApprovalResultDto`: câu giải thích mức cọc bị nâng theo rủi ro, cột `bookings.deposit_explanation` (script `phase6_6d_deposit_explanation.sql`, áp lên DB trước khi deploy BE) | 2.2, 3.1, 3.2 |
 
 Mã lỗi mới: `PAYMENT_HOLD_EXPIRED`, `BOOKING_ALREADY_STARTED` (Mục 5). Không đổi hợp đồng BE ↔ TADSS.

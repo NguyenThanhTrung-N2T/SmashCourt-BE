@@ -78,7 +78,7 @@ public sealed class ExtendPaymentWindowRaceTests(PostgreSqlIntegrationFixture da
         {
             // Giao dịch 2 đang chạy: đã ghi mức cọc, chưa commit
             Assert.True(await new BookingRepository(db).ApplyPaymentRequiredAsync(
-                order.BookingId, null, 0.5m, 100_000m, DepositSource.TADSS, DateTime.UtcNow));
+                order.BookingId, null, 0.5m, 100_000m, DepositSource.TADSS, null, DateTime.UtcNow));
 
             Assert.False(await ExtendFromAnotherSessionAsync(order.BookingId, newExpiry));
             var during = await ReadWindowAsync(order.BookingId);
@@ -108,7 +108,7 @@ public sealed class ExtendPaymentWindowRaceTests(PostgreSqlIntegrationFixture da
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
             Assert.True(await new BookingRepository(db).ApplyPaymentRequiredAsync(
-                order.BookingId, null, 0.5m, 100_000m, DepositSource.TADSS, DateTime.UtcNow));
+                order.BookingId, null, 0.5m, 100_000m, DepositSource.TADSS, null, DateTime.UtcNow));
             Assert.False(await ExtendFromAnotherSessionAsync(order.BookingId, DateTime.UtcNow.AddMinutes(10)));
 
             await transaction.RollbackAsync();

@@ -143,6 +143,7 @@ namespace SmashCourt_BE.Services
                 DepositAmount = deposit?.Amount,
                 RemainingAmount = deposit?.RemainingAmount,
                 DepositSource = deposit?.Source.ToString(),
+                DepositExplanation = booking.DepositExplanation,
                 ApprovalExpiresAt = booking.ApprovalExpiresAt
             };
         }

@@ -25,4 +25,7 @@ public sealed record DepositDecision(
     /// Lúc BE nhận quyết định (UTC), do resolver gắn; transaction 2 ghi đơn bằng đúng mốc này để "còn hạn duyệt" và mốc ghi đơn nhất quán (P6-24)
     /// </summary>
     public DateTime DecidedAtUtc { get; init; }
+
+    /// <summary>Câu giải thích cho khách vì sao cọc cao hơn mức thường; null khi cọc không bị nâng theo rủi ro hoặc không thu cọc online</summary>
+    public string? DepositExplanation { get; init; }
 }

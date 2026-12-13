@@ -33,7 +33,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
         var i = await ReloadInvoiceAsync(bookingId);
         return JsonSerializer.Serialize(new
         {
-            b.Status, b.TadssDecisionId, b.UpdatedAt, b.ApprovalExpiresAt, b.ApprovalReasonCode, b.ApprovalReasons,
+            b.Status, b.TadssDecisionId, b.DepositExplanation, b.UpdatedAt, b.ApprovalExpiresAt, b.ApprovalReasonCode, b.ApprovalReasons,
             b.CancelledAt, b.CancelSource, b.CancelReason, b.CancelledBy, b.CancelTokenHash, b.CancelTokenExpiresAt,
             i.DepositRate, i.DepositAmount, i.DepositSource, i.ExpiresAt, i.HoldDeadline, i.PaymentTiming, i.PaymentStatus, InvoiceUpdated = i.UpdatedAt,
             Locks = (await ReloadLocksAsync(bookingId)).OrderBy(l => l.CourtId).Select(l => new { l.CourtId, l.ExpiresAt }),
@@ -47,7 +47,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
 
     private static Task<bool> CallBranchAsync(string branch, BookingRepository repository, Guid bookingId) => branch switch
     {
-        "a-d" => repository.ApplyPaymentRequiredAsync(bookingId, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, Now),
+        "a-d" => repository.ApplyPaymentRequiredAsync(bookingId, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, null, Now),
         "a-prime" => repository.ConfirmWithoutOnlinePaymentAsync(bookingId, null, DepositSource.FULL_PAYMENT_FALLBACK, TokenHash, TokenExpiresAt, Now),
         "b" => repository.HoldForApprovalAsync(bookingId, Guid.NewGuid(), ApprovalExpiresAt, "X", ["y"], Now),
         "c" => repository.RejectByPolicyAsync(bookingId, Guid.NewGuid(), Now),
@@ -88,7 +88,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
         var order = await SeedOrderAsync(courtCount: 2);
         var decisionId = Guid.NewGuid();
 
-        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, decisionId, 0.2m, 40_000m, DepositSource.TADSS, Now);
+        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, decisionId, 0.2m, 40_000m, DepositSource.TADSS, null, Now);
 
         Assert.True(won);
         var booking = await ReloadBookingAsync(order.Booking.Id);
@@ -116,7 +116,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
     {
         var order = await SeedOrderAsync(finalTotal: 150_000m);
 
-        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, null, 1m, 150_000m, DepositSource.FULL_PAYMENT_FALLBACK, Now);
+        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, null, 1m, 150_000m, DepositSource.FULL_PAYMENT_FALLBACK, null, Now);
 
         Assert.True(won);
         var booking = await ReloadBookingAsync(order.Booking.Id);
@@ -129,6 +129,76 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
         Assert.Equal(CreatedAt.AddMinutes(15), invoice.HoldDeadline);
     }
 
+    private const string Sentence =
+        "Cọc 80 % (mức thường 50 %) vì bạn có 1 lần không đến hoặc hủy sát giờ, gần nhất ngày 03/11/2026. Đến chơi đầy đủ thêm 4 lần nữa thì cọc về mức thường.";
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-02")]
+    public async Task ApplyPaymentRequiredAsync_WithAnExplanation_StoresItInTheSameWriteAsTheDecision()
+    {
+        var order = await SeedOrderAsync(finalTotal: 200_000m);
+        var decisionId = Guid.NewGuid();
+
+        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, decisionId, 0.8m, 160_000m, DepositSource.TADSS, Sentence, Now);
+
+        Assert.True(won);
+        var booking = await ReloadBookingAsync(order.Booking.Id);
+        Assert.Equal(Sentence, booking.DepositExplanation);
+        Assert.Equal(decisionId, booking.TadssDecisionId);
+        Assert.Equal(160_000m, (await ReloadInvoiceAsync(order.Booking.Id)).DepositAmount);
+    }
+
+    [Fact]
+    public async Task ApplyPaymentRequiredAsync_WithoutAnExplanation_LeavesTheColumnNull()
+    {
+        var order = await SeedOrderAsync();
+
+        Assert.True(await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, Guid.NewGuid(), 0.2m, 40_000m, DepositSource.TADSS, null, Now));
+
+        Assert.Null((await ReloadBookingAsync(order.Booking.Id)).DepositExplanation);
+    }
+
+    [Theory]
+    [MemberData(nameof(NotPendingStatuses))]
+    public async Task ApplyPaymentRequiredAsync_WhenBookingIsNotPending_DoesNotWriteTheExplanation(BookingStatus current)
+    {
+        var order = await SeedOrderAsync(current);
+
+        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, Guid.NewGuid(), 0.8m, 160_000m, DepositSource.TADSS, Sentence, Now);
+
+        Assert.False(won);
+        Assert.Null((await ReloadBookingAsync(order.Booking.Id)).DepositExplanation);
+    }
+
+    [Theory]
+    [InlineData("a-prime")]
+    [InlineData("b")]
+    [InlineData("c")]
+    public async Task OtherBranches_NeverWriteTheExplanation(string branch)
+    {
+        var order = await SeedOrderAsync(finalTotal: 200_000m);
+
+        Assert.True(await CallBranchAsync(branch, Repository, order.Booking.Id));
+
+        Assert.Null((await ReloadBookingAsync(order.Booking.Id)).DepositExplanation);
+    }
+
+    [Fact]
+    public async Task Column_AcceptsLongVietnameseTextAndNull()
+    {
+        var order = await SeedOrderAsync();
+        var longSentence = string.Concat(Enumerable.Repeat("Đến chơi đầy đủ thêm lần nữa. ", 100));
+
+        Assert.True(await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, longSentence, Now));
+
+        Assert.Equal(longSentence, (await ReloadBookingAsync(order.Booking.Id)).DepositExplanation);
+
+        // Cột nhận cả NULL: đơn khác ghi không câu thì đọc lại đúng NULL
+        var plain = await SeedOrderAsync();
+        Assert.True(await Repository.ApplyPaymentRequiredAsync(plain.Booking.Id, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, null, Now));
+        Assert.Null((await ReloadBookingAsync(plain.Booking.Id)).DepositExplanation);
+    }
+
     [Theory]
     [MemberData(nameof(NotPendingStatuses))]
     [Trait("Catalog", "BE-IT-02")]
@@ -137,7 +207,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
         var order = await SeedOrderAsync(current, courtCount: 2);
         var before = await CaptureAsync(order.Booking.Id);
 
-        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, Guid.NewGuid(), 0.2m, 40_000m, DepositSource.TADSS, Now);
+        var won = await Repository.ApplyPaymentRequiredAsync(order.Booking.Id, Guid.NewGuid(), 0.2m, 40_000m, DepositSource.TADSS, null, Now);
 
         Assert.False(won);
         Assert.Equal(before, await CaptureAsync(order.Booking.Id));
@@ -146,7 +216,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
     [Fact]
     public async Task ApplyPaymentRequiredAsync_WhenBookingDoesNotExist_ReturnsFalse()
     {
-        Assert.False(await Repository.ApplyPaymentRequiredAsync(Guid.NewGuid(), null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, Now));
+        Assert.False(await Repository.ApplyPaymentRequiredAsync(Guid.NewGuid(), null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, null, Now));
     }
 
     [Fact]
@@ -159,7 +229,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
         await DbContext.SaveChangesAsync();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Repository.ApplyPaymentRequiredAsync(booking.Id, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, Now));
+            Repository.ApplyPaymentRequiredAsync(booking.Id, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, null, Now));
     }
 
     [Theory]
@@ -171,7 +241,7 @@ public sealed class BookingDepositUpdateTests(PostgreSqlIntegrationFixture fixtu
         var before = await CaptureAsync(order.Booking.Id);
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            Repository.ApplyPaymentRequiredAsync(order.Booking.Id, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, DateTime.SpecifyKind(Now, kind)));
+            Repository.ApplyPaymentRequiredAsync(order.Booking.Id, null, 1m, 1m, DepositSource.FULL_PAYMENT_FALLBACK, null, DateTime.SpecifyKind(Now, kind)));
         Assert.Equal(before, await CaptureAsync(order.Booking.Id));
     }
 

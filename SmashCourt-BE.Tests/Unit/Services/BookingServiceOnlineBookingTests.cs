@@ -127,7 +127,7 @@ public class BookingServiceOnlineBookingTests
                 });
 
             b.BookingRepository.Setup(x => x.ApplyPaymentRequiredAsync(
-                    BookingId, It.IsAny<Guid?>(), It.IsAny<decimal>(), It.IsAny<decimal>(), It.IsAny<DepositSource>(), It.IsAny<DateTime>()))
+                    BookingId, It.IsAny<Guid?>(), It.IsAny<decimal>(), It.IsAny<decimal>(), It.IsAny<DepositSource>(), It.IsAny<string?>(), It.IsAny<DateTime>()))
                 .ReturnsAsync(() => Gate("gate-payment"));
             b.BookingRepository.Setup(x => x.ConfirmWithoutOnlinePaymentAsync(
                     BookingId, It.IsAny<Guid?>(), It.IsAny<DepositSource>(), It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<DateTime>()))
@@ -445,7 +445,7 @@ public class BookingServiceOnlineBookingTests
 
         var b = scenario.Builder;
         b.BookingRepository.Verify(x => x.ApplyPaymentRequiredAsync(
-            scenario.BookingId, null, 1m, 200_000m, DepositSource.FULL_PAYMENT_FALLBACK, NowUtc), Times.Once);
+            scenario.BookingId, null, 1m, 200_000m, DepositSource.FULL_PAYMENT_FALLBACK, null, NowUtc), Times.Once);
         // Link tạo lúc nhận quyết định, hết hạn trước hạn thanh toán 2' (P6-27)
         b.PaymentGateway.Verify(x => x.CreatePaymentLink(new GatewayPaymentRequest(
             scenario.BookingId.ToString(), 200_000m, "Dat san San Mot", NowUtc, NowUtc.AddMinutes(8))), Times.Once);
@@ -467,12 +467,45 @@ public class BookingServiceOnlineBookingTests
 
         var b = scenario.Builder;
         b.BookingRepository.Verify(x => x.ApplyPaymentRequiredAsync(
-            scenario.BookingId, DecisionId, 0.5m, 100_000m, DepositSource.TADSS, NowUtc), Times.Once);
+            scenario.BookingId, DecisionId, 0.5m, 100_000m, DepositSource.TADSS, null, NowUtc), Times.Once);
         b.PaymentGateway.Verify(x => x.CreatePaymentLink(It.Is<GatewayPaymentRequest>(r =>
             r.Reference == scenario.BookingId.ToString() && r.Amount == 100_000m && r.ExpiresAtUtc == NowUtc.AddMinutes(8))), Times.Once);
         b.PaymentRepository.Verify(x => x.CreateAsync(It.Is<Payment>(p => p.Amount == 100_000m)), Times.Once);
         Assert.Equal("https://vnpay.test/pay?amount=100000", result.PaymentUrl);
         Assert.Equal(200_000m, result.FinalTotal);
+    }
+
+    [Fact]
+    public async Task BranchA_WhenTheDepositIsRaisedByRisk_StoresAndReturnsTheExplanation()
+    {
+        const string sentence = "Cọc 50 % (mức thường 30 %) vì bạn có 1 lần không đến hoặc hủy sát giờ.";
+        var scenario = new Scenario { Decision = _ => TadssDeposit(0.5m, 100_000m) with { DepositExplanation = sentence } };
+
+        var result = await scenario.RunAsync();
+
+        scenario.Builder.BookingRepository.Verify(x => x.ApplyPaymentRequiredAsync(
+            scenario.BookingId, DecisionId, 0.5m, 100_000m, DepositSource.TADSS, sentence, NowUtc), Times.Once);
+        Assert.Equal(sentence, result.DepositExplanation);
+    }
+
+    [Fact]
+    public async Task BranchA_WhenTheDepositIsNotRaised_HasNoExplanation()
+    {
+        var scenario = new Scenario { Decision = _ => TadssDeposit(0.5m, 100_000m) };
+
+        var result = await scenario.RunAsync();
+
+        Assert.Null(result.DepositExplanation);
+    }
+
+    [Fact]
+    public async Task BranchD_FullPaymentFallback_HasNoExplanation()
+    {
+        var scenario = new Scenario();
+
+        var result = await scenario.RunAsync();
+
+        Assert.Null(result.DepositExplanation);
     }
 
     [Theory]
@@ -503,7 +536,7 @@ public class BookingServiceOnlineBookingTests
                 break;
             default:
                 repo.Verify(x => x.ApplyPaymentRequiredAsync(scenario.BookingId, It.IsAny<Guid?>(), It.IsAny<decimal>(), It.IsAny<decimal>(),
-                    It.IsAny<DepositSource>(), decidedAt), Times.Once);
+                    It.IsAny<DepositSource>(), It.IsAny<string?>(), decidedAt), Times.Once);
                 break;
         }
     }
@@ -533,7 +566,7 @@ public class BookingServiceOnlineBookingTests
 
         // Hạn thanh toán vẫn tính từ lúc giữ chỗ; mốc ghi của transaction 2 là lúc áp quyết định
         scenario.Builder.BookingRepository.Verify(x => x.ApplyPaymentRequiredAsync(
-            scenario.BookingId, null, 1m, 200_000m, DepositSource.FULL_PAYMENT_FALLBACK, decidedAt), Times.Once);
+            scenario.BookingId, null, 1m, 200_000m, DepositSource.FULL_PAYMENT_FALLBACK, null, decidedAt), Times.Once);
         Assert.Equal(NowUtc.AddMinutes(10), scenario.CreatedInvoice?.ExpiresAt);
     }
 

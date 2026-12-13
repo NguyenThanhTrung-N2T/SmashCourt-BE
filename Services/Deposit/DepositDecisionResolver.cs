@@ -100,7 +100,10 @@ public static class DepositDecisionResolver
 
         return new DepositDecision(
             DepositBranch.TadssDeposit, DepositSource.TADSS, deposit.Rate, deposit.Amount, deposit.Amount, decision.DecisionId,
-            null, null, [], LogLevel.None, null);
+            null, null, [], LogLevel.None, null)
+        {
+            DepositExplanation = DepositExplanationComposer.Compose(decision.RiskAssessment, deposit.Rate)
+        };
     }
 
     private static DepositDecision NeedApproval(TadssDecisionResultDto decision, DateTimeOffset approvalExpiresAt) => new(
