@@ -42,6 +42,12 @@ KNOWN_METRICS = {
     "tadss_circuit_state": "tadss.circuit.state",
     "tadss_cache_requests_total": "tadss.cache.requests",
     "tadss_pending_approvals": "tadss.pending_approvals",
+    "tadss_shadow_executions_total": "tadss.shadow.executions",
+    "tadss_shadow_dropped_total": "tadss.shadow.dropped",
+    # TADSS: theo dõi song song chiến lược cọc (P6-88, plan 6D-C Mục 3.7)
+    "tadss_decision_deposit_rate": "tadss.decision.deposit_rate",
+    "tadss_shadow_comparisons_total": "tadss.shadow.comparisons",
+    "tadss_shadow_deposit_rate_delta": "tadss.shadow.deposit_rate_delta",
     # AI (app/services/telemetry.py)
     "gemini_request_duration_seconds": "gemini.request.duration",
     "gemini_tokens_total": "gemini.tokens",
@@ -671,6 +677,152 @@ BE = Dashboard(
 
 _TADSS = 'job="tadss-runtime"'
 _DECISIONS = f'{_TADSS},endpoint="POST api/v3/decisions"'
+_TADSS_DEFAULT = "DefaultDecisionStrategy"
+_COMPARISONS = "tadss_shadow_comparisons_total"
+_NO_SHADOW = "Shadow chưa bật"
+
+
+def tadss_comparison_violations(window: str) -> str:
+    """Số cặp PRIMARY / SHADOW vi phạm trong cửa sổ `window`, theo vai của Default (plan 6D-C Mục 3.7, P6-88).
+
+    Giai đoạn shadow (chính Default) vi phạm là `lower`; giai đoạn PRIMARY (shadow Default) vi phạm là `higher` (`lower` lúc đó là bình thường: Default thấp
+    hơn mức đã nâng); `status_changed` luôn là vi phạm; `not_comparable` (một bên fallback cọc 100 %) không tính. Counter của một bộ nhãn chỉ xuất hiện ở lần
+    tăng đầu nên `increase` không thấy lần đó: cộng thêm số chuỗi mới xuất hiện trong cửa sổ (`unless ... offset`). Dùng chung cho ô dashboard và luật cảnh báo.
+    """
+    selectors = [
+        f'{_COMPARISONS}{{{_TADSS},primary_strategy="{_TADSS_DEFAULT}",result="lower"}}',
+        f'{_COMPARISONS}{{{_TADSS},shadow_strategy="{_TADSS_DEFAULT}",result="higher"}}',
+        f'{_COMPARISONS}{{{_TADSS},result="status_changed"}}',
+    ]
+    increases = [f"(sum(increase({selector}[{window}])) or vector(0))" for selector in selectors]
+    new_series = [f"(count({selector} unless {selector} offset {window}) or vector(0))" for selector in selectors]
+    return " + ".join(increases + new_series)
+
+
+def _deposit_strategy_section() -> Section:
+    """Hàng "Chiến lược cọc": theo dõi song song quyết định thật và shadow (P6-88)"""
+    rate_sel = f'{_TADSS},execution_type!="FALLBACK"'
+    delta = "tadss_shadow_deposit_rate_delta_bucket"
+    return Section("Chiến lược cọc", [
+        Panel(
+            "Mức cọc trung bình theo strategy",
+            "timeseries",
+            [(
+                f"sum by (strategy, role) (rate(tadss_decision_deposit_rate_sum{{{rate_sel}}}[15m]))"
+                f" / sum by (strategy, role) (rate(tadss_decision_deposit_rate_count{{{rate_sel}}}[15m]))",
+                "{{strategy}} {{role}}",
+            )],
+            "percentunit",
+            Description(
+                what="Mức cọc trung bình của các quyết định APPROVED, theo strategy và vai: PRIMARY là mức khách thật phải trả, SHADOW là mức strategy "
+                     "đang thử ghi lại để so (khách không thấy).",
+                unit="Phần trăm tiền đơn, cửa sổ 15 phút; không tính đường lùi (cọc 100 % do sự cố).",
+                read="RiskAdjusted chỉ nâng cọc nên đường RiskAdjusted không được nằm dưới Default của cùng nhóm khách.",
+                threshold="Không có ngưỡng; so sánh từng cặp ở panel bên cạnh.",
+                source="tadss_decision_deposit_rate (nhãn strategy, role, execution_type)",
+                tests="OB-1, OB-5",
+            ),
+            soft_max=1,
+            no_value=_NO_SHADOW,
+        ),
+        Panel(
+            "So song song với Default",
+            "timeseries",
+            [
+                (f'sum by (shadow_strategy, result) (increase({_COMPARISONS}{{{_TADSS},primary_strategy="{_TADSS_DEFAULT}"}}[15m]))',
+                 "{{shadow_strategy}} (shadow) {{result}}"),
+                (f'sum by (primary_strategy) (increase({_COMPARISONS}{{{_TADSS},shadow_strategy="{_TADSS_DEFAULT}",result="higher"}}[15m]))',
+                 "{{primary_strategy}} (chính) lower"),
+                (f'sum by (primary_strategy) (increase({_COMPARISONS}{{{_TADSS},shadow_strategy="{_TADSS_DEFAULT}",result="lower"}}[15m]))',
+                 "{{primary_strategy}} (chính) higher"),
+                (f'sum by (primary_strategy, result) (increase({_COMPARISONS}{{{_TADSS},shadow_strategy="{_TADSS_DEFAULT}",'
+                 f'result=~"equal|status_changed|not_comparable"}}[15m]))',
+                 "{{primary_strategy}} (chính) {{result}}"),
+            ],
+            "short",
+            Description(
+                what="Mỗi đơn có shadow được so hai quyết định; panel đọc theo vai 'strategy khác so với Default' để không phải nhớ giai đoạn: "
+                     "higher = cọc cao hơn Default, equal = bằng, lower = thấp hơn, status_changed = khác trạng thái (VD một bên cần duyệt), "
+                     "not_comparable = một bên dùng đường lùi.",
+                unit="Số cặp trong 15 phút.",
+                read="Giai đoạn shadow (Default là chính) chỉ nên có higher / equal; giai đoạn PRIMARY (RiskAdjusted là chính, Default chạy shadow) cũng vậy. "
+                     "lower hoặc status_changed là vi phạm.",
+                threshold="lower hoặc status_changed > 0 ⇒ email 'Strategy khác cọc thấp hơn Default' (luật smashcourt-tadss-shadow-lower).",
+                source="tadss_shadow_comparisons_total (nhãn primary_strategy, shadow_strategy, result)",
+                tests="OB-1, OB-5, FI-15",
+            ),
+            no_value=_NO_SHADOW,
+        ),
+        Panel(
+            "Vi phạm so song song (1 giờ)",
+            "stat",
+            [(tadss_comparison_violations("1h"), "")],
+            "short",
+            Description(
+                what="Cùng biểu thức với luật cảnh báo: số đơn mà strategy khác cho cọc thấp hơn Default hoặc đổi trạng thái, trong 1 giờ.",
+                unit="Số đơn.",
+                read="0 là bình thường. Khác 0 ⇒ xem panel 'So song song với Default' và quay về Default theo plan 6D-C (T20).",
+                threshold="Đỏ ≥ 1.",
+                source="tadss_shadow_comparisons_total",
+                tests="OB-1, OB-5, FI-15",
+            ),
+            thresholds=[(0, "green"), (1, "red")],
+            no_value="0",
+        ),
+        Panel(
+            "Chênh lệch cọc shadow − chính",
+            "timeseries",
+            [
+                (f"histogram_quantile({q}, sum by (le, primary_strategy, shadow_strategy) (rate({delta}{{{_TADSS}}}[15m])))",
+                 f"p{label} {{{{primary_strategy}}}} → {{{{shadow_strategy}}}}")
+                for q, label in (("0.05", "05"), ("0.5", "50"), ("0.95", "95"))
+            ],
+            "percentunit",
+            Description(
+                what="Mức cọc của bản SHADOW trừ bản chính, chỉ các cặp cả hai APPROVED và không dùng đường lùi.",
+                unit="Điểm phần trăm, phân vị p05 / p50 / p95 trong 15 phút.",
+                read="Dương = shadow cọc cao hơn. Giai đoạn shadow, RiskAdjusted là shadow nên phải ≥ 0; giai đoạn PRIMARY, Default là shadow nên phải ≤ 0.",
+                threshold="Không có ngưỡng riêng; vi phạm đếm ở ô bên trái.",
+                source="tadss_shadow_deposit_rate_delta_bucket",
+                tests="OB-1, OB-5",
+            ),
+            no_value=_NO_SHADOW,
+        ),
+        Panel(
+            "Quyết định theo mã lý do",
+            "timeseries",
+            [(f"sum by (reason_code) (rate(tadss_decisions_total{{{_TADSS}}}[15m])) * 60", "{{reason_code}}")],
+            "short",
+            Description(
+                what="Số quyết định thật mỗi phút theo mã lý do (TIER_DEPOSIT, RISK_ADJUSTED_DEPOSIT, NO_SHOW_HISTORY_REVIEW, đường lùi FALLBACK_…).",
+                unit="Quyết định mỗi phút, cửa sổ 15 phút.",
+                read="RISK_ADJUSTED_DEPOSIT chỉ xuất hiện khi RiskAdjusted là chính; OTHER là mã lạ (strategy mới chưa khai báo mã).",
+                threshold="Không có ngưỡng.",
+                source="tadss_decisions_total, nhãn reason_code",
+                tests="OB-1, OB-5",
+            ),
+            no_value=TADSS_OFF,
+        ),
+        Panel(
+            "Shadow: ghi, lỗi, bị bỏ",
+            "timeseries",
+            [
+                (f"sum by (outcome) (rate(tadss_shadow_executions_total{{{_TADSS}}}[15m])) * 60", "{{outcome}}"),
+                (f"sum(rate(tadss_shadow_dropped_total{{{_TADSS}}}[15m])) * 60", "bị bỏ (hàng đợi đầy)"),
+            ],
+            "short",
+            Description(
+                what="Số lượt chạy shadow mỗi phút: recorded = đã ghi bản SHADOW, failed = lỗi không có bản ghi, bị bỏ = hàng đợi shadow đầy.",
+                unit="Lượt mỗi phút, cửa sổ 15 phút.",
+                read="failed hoặc bị bỏ khác 0 ⇒ số liệu so song song thiếu cặp; khách không bị ảnh hưởng (shadow không chặn quyết định thật).",
+                threshold="Không có ngưỡng.",
+                source="tadss_shadow_executions_total, tadss_shadow_dropped_total",
+                tests="OB-1, FI-15",
+            ),
+            no_value=_NO_SHADOW,
+        ),
+    ])
+
 
 TADSS = Dashboard(
     uid="smashcourt-van-hanh-tadss",
@@ -679,7 +831,8 @@ TADSS = Dashboard(
         "1. Số liệu quyết định chỉ có khi BE bật `TadssConfig:EnableTadssDecision` (đang **tắt**); khi tắt, chỉ hàng KPI đầu, breaker và tài nguyên có số.\n"
         "2. **Đường lùi** cao nghĩa là strategy lỗi/chậm và TADSS trả cọc 100 %.\n"
         "3. SLO của TADSS: SC1 p95 < 150 ms, SC2 p99 ≤ 700 ms (P6-52).\n"
-        "4. Dashboard chi tiết hơn (shadow, override, k6) chạy local: `docker compose up -d` trong TADSS-Runtime."
+        "4. Nhóm **Chiến lược cọc** so quyết định thật với strategy chạy shadow theo vai của Default; ô 'Vi phạm so song song' khác 0 là cần xem ngay.\n"
+        "5. Dashboard chi tiết hơn (override, k6) chạy local: `docker compose up -d` trong TADSS-Runtime."
     ),
     sections=[
         Section(None, [
@@ -812,6 +965,7 @@ TADSS = Dashboard(
                 width=24,
             ),
         ]),
+        _deposit_strategy_section(),
         Section("Chịu lỗi và cache", [
             Panel(
                 "Circuit breaker của strategy",

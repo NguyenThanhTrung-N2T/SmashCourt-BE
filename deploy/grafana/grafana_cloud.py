@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # không sinh __pycache__ trong repo khi import dashboards.py
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dashboards import DASHBOARDS, FOLDER_TITLE, KNOWN_METRICS, TAG, Dashboard, Panel  # noqa: E402
+from dashboards import DASHBOARDS, FOLDER_TITLE, KNOWN_METRICS, TAG, Dashboard, Panel, tadss_comparison_violations  # noqa: E402
 
 FOLDER_UID = "smashcourt-van-hanh"
 CONTACT_POINT = "smashcourt-email"
@@ -339,6 +339,14 @@ def alert_rules(prometheus_uid: str, grafana_url: str = "") -> list[dict]:
               "gt", 0.2, "10m", "OK",
               f"{error_ratio} quyết định TADSS phải dùng đường lùi (cọc 100 %) trong 10 phút (ngưỡng 20 %). Khách vẫn đặt được sân.",
               "mở dashboard TADSS xem lý do đường lùi (strategy lỗi, quá thời gian); kiểm PostgreSQL và Redis của TADSS.",
+              "smashcourt-van-hanh-tadss", "TADSS"),
+        # So song song theo vai Default (P6-88, plan 6D-C Mục 3.7): chính Default mà shadow thấp hơn, hoặc shadow Default mà cao hơn (chính thấp hơn Default),
+        # hoặc đổi trạng thái. Cặp có đường lùi là not_comparable, không tính (PRIMARY cọc 100 % do TADSS chậm không làm luật bắn sai)
+        _rule("smashcourt-tadss-shadow-lower", "Strategy khác cọc thấp hơn Default",
+              tadss_comparison_violations("15m"), "gt", 0, "0s", "OK",
+              "{{ $values.A.Value }} đơn trong 15 phút có strategy khác Default cho cọc thấp hơn Default hoặc đổi trạng thái (so quyết định thật với shadow).",
+              "mở tab TADSS, nhóm 'Chiến lược cọc' (panel 'So song song với Default') xem strategy nào; nếu RiskAdjusted đang là chính thì quay về Default "
+              "ngay theo plan 6D-C (T20: định tuyến về Default + shadow RiskAdjusted, khẩn thì \"bash deploy/tadss-flag.sh off\").",
               "smashcourt-van-hanh-tadss", "TADSS"),
         # Mạch mở / nửa mở là suy giảm im lặng: khách vẫn đặt được nhưng mọi đơn cọc 100 %. Nửa mở kéo dài khi vắng khách nên xét "khác đóng"
         _rule("smashcourt-be-tadss-circuit", "Mạch gọi TADSS của BE không đóng",
