@@ -56,15 +56,18 @@ public class TadssCircuitConfigurationTests
     }
 
     [Fact]
-    public void DeployCompose_DoesNotWidenTheDiscountOrRunShadow()
+    public void DeployCompose_DoesNotWidenTheDiscountOrUseMockAlternative()
     {
         var lines = File.ReadAllLines(Path.Combine(RepoRoot(), "deploy", "docker-compose.yml")).Select(line => line.Trim()).ToList();
 
-        // Không thêm hạng thứ ba, không nới ngưỡng lịch sử (mặc định 0, 0), không bật shadow, không thêm rule định tuyến
+        // Không thêm hạng thứ ba, không nới ngưỡng lịch sử (mặc định 0, 0)
         Assert.DoesNotContain(lines, line => line.StartsWith("Tadss__Strategies__Default__OffPeakDiscountTiers__2", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, line => line.StartsWith("Tadss__Strategies__Default__OffPeakDiscountMax", StringComparison.Ordinal));
-        Assert.DoesNotContain(lines, line => line.StartsWith("Tadss__Shadow__", StringComparison.Ordinal));
-        Assert.DoesNotContain(lines, line => line.StartsWith("Tadss__Routing__", StringComparison.Ordinal));
+
+        // Shadow và định tuyến chỉ dùng Default / RiskAdjusted; MockAlternative bỏ qua lịch sử khách nên không bao giờ là đích trên deploy
+        var routed = lines.Where(line => line.StartsWith("Tadss__Shadow__Strategy", StringComparison.Ordinal)
+                                         || (line.StartsWith("Tadss__Routing__", StringComparison.Ordinal) && line.Contains("Strategy", StringComparison.Ordinal)));
+        Assert.All(routed, line => Assert.DoesNotContain("MockAlternative", line, StringComparison.Ordinal));
     }
 
     private static string RepoRoot()
