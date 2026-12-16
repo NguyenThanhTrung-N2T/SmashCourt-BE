@@ -62,6 +62,10 @@ KNOWN_METRICS = {
 NOT_HEALTH = 'http_route!~"/health.*"'
 NO_REQUESTS = "Chưa có request"
 TADSS_OFF = "Chưa có quyết định (cờ TADSS đang tắt)"
+# Khớp DepositJournal.Marker của BE (test DepositJournalDashboardTests khóa): panel "Nhật ký quyết định cọc" lọc theo chuỗi này
+DEPOSIT_JOURNAL_MARKER = "Nhật ký cọc:"
+# Log OTLP mang theo mọi tham số của câu log (BookingId=…, _OriginalFormat_=…, scope_name=…) nên panel in mỗi ý hai lần: chỉ giữ nhãn cần cho màu mức log
+LOG_LINE_ONLY = "| keep service_name, detected_level"
 
 
 @dataclass
@@ -617,7 +621,7 @@ BE = Dashboard(
                 "Nhật ký gọi TADSS",
                 "logs",
                 [('{service_name="smashcourt-be"} |~ "TADSS (Evaluate|Override|GetDecision|ReportOutcome)|Quyết định cọc|Mạch gọi TADSS" '
-                  '!= "ReportOutcome thành công"', "")],
+                  f'!= "ReportOutcome thành công" {LOG_LINE_ONLY}', "")],
                 "none",
                 Description(
                     what="Từng lần BE gọi TADSS và kết quả với đơn: 'TADSS Evaluate thành công HTTP 200 trong … ms. CorrelationId=…' (đánh giá cọc lúc đặt online), "
@@ -822,18 +826,20 @@ def _deposit_strategy_section() -> Section:
             ),
             no_value=_NO_SHADOW,
         ),
-    ])
+    ], collapsed=True)
 
 
 TADSS = Dashboard(
     uid="smashcourt-van-hanh-tadss",
     title="SmashCourt Vận hành - TADSS",
     guide=(
-        "1. Số liệu quyết định chỉ có khi BE bật `TadssConfig:EnableTadssDecision` (đang **tắt**); khi tắt, chỉ hàng KPI đầu, breaker và tài nguyên có số.\n"
-        "2. **Đường lùi** cao nghĩa là strategy lỗi/chậm và TADSS trả cọc 100 %.\n"
-        "3. SLO của TADSS: SC1 p95 < 150 ms, SC2 p99 ≤ 700 ms (P6-52).\n"
-        "4. Nhóm **Chiến lược cọc** so quyết định thật với strategy chạy shadow theo vai của Default; ô 'Vi phạm so song song' khác 0 là cần xem ngay.\n"
-        "5. Dashboard chi tiết hơn (override, k6) chạy local: `docker compose up -d` trong TADSS-Runtime."
+        "1. **Nhật ký quyết định cọc** (ngay dưới hàng KPI): mỗi đơn online một dòng (mã đơn, chiến lược, kết quả, mức cọc), "
+        "Quản lý duyệt / từ chối thêm một dòng có tên người duyệt. Đọc bảng này là đủ để biết đơn nào dùng chiến lược nào và ai duyệt.\n"
+        "2. Số liệu quyết định chỉ có khi BE bật `TadssConfig:EnableTadssDecision` (bản deploy đang **bật**); khi tắt, chỉ hàng KPI đầu, breaker và tài nguyên có số.\n"
+        "3. **Đường lùi** cao nghĩa là strategy lỗi/chậm và TADSS trả cọc 100 %.\n"
+        "4. SLO của TADSS: SC1 p95 < 150 ms, SC2 p99 ≤ 700 ms (P6-52).\n"
+        "5. Nhóm **Chiến lược cọc** (thu gọn sẵn, bấm để mở) so quyết định thật với strategy chạy shadow theo vai của Default; ô 'Vi phạm so song song' khác 0 là cần xem ngay.\n"
+        "6. Dashboard chi tiết hơn (override, k6) chạy local: `docker compose up -d` trong TADSS-Runtime."
     ),
     sections=[
         Section(None, [
@@ -898,6 +904,27 @@ TADSS = Dashboard(
                 no_value="Cờ tắt",
             ),
         ]),
+        Section("Nhật ký quyết định cọc", [
+            Panel(
+                "Nhật ký quyết định cọc",
+                "logs",
+                [(f'{{service_name="smashcourt-be"}} |= "{DEPOSIT_JOURNAL_MARKER}" {LOG_LINE_ONLY}', "")],
+                "none",
+                Description(
+                    what="Mỗi đơn đặt online một dòng lúc BE nhận quyết định cọc: 'đơn <mã> | chiến lược <Default / RiskAdjusted> | <kết quả> | <mức cọc>'; "
+                         "Quản lý duyệt hoặc từ chối thêm một dòng 'đơn <mã> | <tên người duyệt> duyệt / từ chối | <mức cọc>'. Chỉ quyết định thật, "
+                         "không có bản chạy shadow; không có thông tin khách.",
+                    unit="Dòng log, mới nhất ở trên.",
+                    read="Kết quả: cọc theo TADSS, chờ Quản lý duyệt, từ chối đơn, xác nhận thu tại quầy, dự phòng cọc 100 % (chiến lược 'không có' ⇒ cờ TADSS tắt "
+                         "hoặc TADSS lỗi). Tra một đơn: gõ mã đơn vào ô tìm của panel; dòng duyệt có cùng mã đơn với dòng quyết định.",
+                    threshold="Không có ngưỡng.",
+                    source='Loki, service_name="smashcourt-be" (Services/Deposit/DepositJournal, ghi ở BookingService và BookingApprovalService)',
+                    tests="OB-BE-1",
+                ),
+                width=24,
+                height=10,
+            ),
+        ]),
         Section("Quyết định", [
             Panel(
                 "Quyết định theo trạng thái",
@@ -950,7 +977,7 @@ TADSS = Dashboard(
             Panel(
                 "Quyết định gần đây",
                 "logs",
-                [('{service_name="tadss-runtime"} |~ "cho reservation|Approval window không khả dụng"', "")],
+                [(f'{{service_name="tadss-runtime"}} |~ "cho reservation|Approval window không khả dụng" {LOG_LINE_ONLY}', "")],
                 "none",
                 Description(
                     what="Mỗi quyết định một dòng: 'Quyết định <decisionId> cho reservation <bookingId>: <trạng thái> (<mã lý do>), strategy <tên> v<phiên bản>, "

@@ -502,6 +502,10 @@ namespace SmashCourt_BE.Services
             var applied = await ApplyDepositDecisionAsync(
                 bookingId, invoiceId, decision, courtEntities, playStartUtc, now, hold.ExpiresAt, promotionId);
 
+            // Ghi sau transaction 2 để dòng nhật ký khớp trạng thái đơn đã lưu (thua câu cổng thì đã ném 409 ở trên)
+            _logger.LogInformation(DepositJournal.DecisionTemplate, bookingCode,
+                DepositJournal.Strategy(decision.StrategyName), DepositJournal.Outcome(decision.Branch), DepositJournal.Deposit(decision));
+
             // 15. Đọc lại đơn sau transaction 2 cho email và sự kiện — ngoài transaction, lỗi chỉ log, không ảnh hưởng đến booking đã ghi
             Booking? fullBooking = null;
             try

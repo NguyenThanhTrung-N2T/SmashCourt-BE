@@ -586,4 +586,38 @@ public class DepositDecisionResolverTests
         Assert.Equal(DecidedAt, decision.DecidedAtUtc);
         Assert.NotNull(decision.DepositExplanation);
     }
+
+    // ───────────────────────── Tên strategy cho nhật ký cọc ─────────────────────────
+
+    public static TheoryData<string, decimal> EveryAnswerFromTadss => new()
+    {
+        { "approved", 40_000m },        // cọc theo TADSS
+        { "approved-small", 1_000m },   // dưới mức tối thiểu: thu tại quầy
+        { "approved-too-much", 900_000m }, // vượt tổng đơn: dự phòng 100 % dù TADSS đã trả lời
+        { "need-approval", 0m },
+        { "rejected", 0m }
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryAnswerFromTadss))]
+    public void Resolve_WhenTadssAnswered_KeepsTheStrategyNameOnEveryBranch(string answer, decimal amount)
+    {
+        var result = answer switch
+        {
+            "need-approval" => NeedApproval(),
+            "rejected" => Rejected(),
+            _ => Approved(amount)
+        };
+
+        Assert.Equal("DefaultDecisionStrategy", Resolve(result, 200_000m, Min).StrategyName);
+    }
+
+    [Fact]
+    public void Resolve_WhenTheFlagIsOffOrTadssFails_HasNoStrategyName()
+    {
+        Assert.Null(Resolve(null, 200_000m, Min).StrategyName);
+        Assert.Null(Resolve(Failure(TadssFailureKind.Timeout), 200_000m, Min).StrategyName);
+        Assert.Null(Resolve(Failure(TadssFailureKind.CircuitOpen), 200_000m, Min).StrategyName);
+        Assert.Null(Resolve(Failure(TadssFailureKind.Http, 503), 200_000m, Min).StrategyName);
+    }
 }

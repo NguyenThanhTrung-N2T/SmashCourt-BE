@@ -12,6 +12,7 @@ using SmashCourt_BE.Models.Entities;
 using SmashCourt_BE.Models.Enums;
 using SmashCourt_BE.Models.ViewModels;
 using SmashCourt_BE.Services;
+using SmashCourt_BE.Services.Deposit;
 using SmashCourt_BE.Tests.TestData;
 
 namespace SmashCourt_BE.Tests.Unit.Services;
@@ -996,5 +997,97 @@ public class BookingApprovalServiceTests
 
         (await Assert.ThrowsAsync<AppException>(() => scenario.ApproveAsync())).ShouldBeAppException(409, ErrorCodes.ApprovalAlreadyResolved);
         scenario.VerifyNoWrite();
+    }
+
+    // ───────────────────────── Nhật ký cọc: ai duyệt / từ chối ─────────────────────────
+
+    private const string ApproverName = "Trần Quản Lý";
+
+    private static Scenario WithApproverName(Scenario scenario)
+    {
+        scenario.Builder.UserRepository.Setup(x => x.GetUserByIdAsync(scenario.ActorId))
+            .ReturnsAsync(TestDataFactory.CreateUser(fullName: ApproverName, role: UserRole.BRANCH_MANAGER));
+        return scenario;
+    }
+
+    private static List<string> JournalLines(Scenario scenario) =>
+        scenario.Builder.Logger.Entries
+            .Where(e => e.Message.StartsWith(DepositJournal.Marker, StringComparison.Ordinal))
+            .Select(e => e.Message)
+            .ToList();
+
+    [Fact]
+    public async Task Approve_WritesOneJournalLineWithTheApproverNameAndTheDeposit()
+    {
+        var scenario = WithApproverName(new Scenario());
+
+        await scenario.ApproveAsync(0.3m);
+
+        Assert.Equal(
+            $"Nhật ký cọc: đơn BK-20261118-000123 | {ApproverName} duyệt | cọc 30 % (60.000 đ)",
+            Assert.Single(JournalLines(scenario)));
+        Assert.Contains(scenario.Builder.Logger.Entries, e => e.Level == LogLevel.Information && e.Message.Contains(ApproverName));
+    }
+
+    [Fact]
+    public async Task Reject_WritesOneJournalLineWithTheApproverNameAndNoDeposit()
+    {
+        var scenario = WithApproverName(new Scenario { OverrideResult = Success(RejectResponse()) });
+
+        await scenario.RejectAsync();
+
+        Assert.Equal(
+            $"Nhật ký cọc: đơn BK-20261118-000123 | {ApproverName} từ chối | không thu cọc online",
+            Assert.Single(JournalLines(scenario)));
+    }
+
+    [Fact]
+    public async Task Approve_WhenTheApproverIsNotFound_LogsTheIdInsteadOfAName()
+    {
+        var scenario = new Scenario();
+
+        await scenario.ApproveAsync(0.3m);
+
+        Assert.Contains($"người dùng {scenario.ActorId} duyệt", Assert.Single(JournalLines(scenario)));
+    }
+
+    [Fact]
+    public async Task Approve_ReadsTheApproverBeforeCallingTadss()
+    {
+        var scenario = WithApproverName(new Scenario());
+        var calls = new List<string>();
+        scenario.Builder.UserRepository.Setup(x => x.GetUserByIdAsync(scenario.ActorId))
+            .Callback(() => calls.Add("approver"))
+            .ReturnsAsync(TestDataFactory.CreateUser(fullName: ApproverName));
+        scenario.Builder.Tadss.Setup(x => x.OverrideAsync(DecisionId, It.IsAny<TadssOverrideRequestDto>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls.Add("tadss"))
+            .ReturnsAsync(scenario.OverrideResult);
+
+        await scenario.ApproveAsync(0.3m);
+
+        Assert.Equal(["approver", "tadss"], calls);
+    }
+
+    [Fact]
+    public async Task Approve_WhenTadssFails_WritesNoJournalLine()
+    {
+        var scenario = WithApproverName(new Scenario
+        {
+            OverrideResult = TadssCallResult<TadssOverrideResponseDto>.Failure(TadssFailureKind.Timeout, "corr-timeout")
+        });
+
+        await Assert.ThrowsAsync<AppException>(() => scenario.ApproveAsync(0.3m));
+
+        Assert.Empty(JournalLines(scenario));
+    }
+
+    [Fact]
+    public async Task Approve_WhenTheGateIsLost_WritesNoJournalLine()
+    {
+        var scenario = WithApproverName(new Scenario { GateWins = false });
+
+        await Assert.ThrowsAsync<AppException>(() => scenario.ApproveAsync(0.3m));
+
+        Assert.Empty(JournalLines(scenario));
     }
 }

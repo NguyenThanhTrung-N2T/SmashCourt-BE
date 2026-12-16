@@ -28,7 +28,11 @@ public static class DepositDecisionResolver
         if (playStartUtc.Kind != DateTimeKind.Utc)
             throw new ArgumentException("Giờ bắt đầu chơi phải có Kind = Utc.", nameof(playStartUtc));
 
-        return Choose(tadssResult, finalTotal, minOnlinePaymentAmount, decidedAtUtc, playStartUtc) with { DecidedAtUtc = decidedAtUtc };
+        return Choose(tadssResult, finalTotal, minOnlinePaymentAmount, decidedAtUtc, playStartUtc) with
+        {
+            DecidedAtUtc = decidedAtUtc,
+            StrategyName = tadssResult?.IsSuccess == true ? tadssResult.Value?.StrategyName : null
+        };
     }
 
     private static DepositDecision Choose(

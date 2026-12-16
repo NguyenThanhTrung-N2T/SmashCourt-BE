@@ -1161,4 +1161,56 @@ public class BookingServiceOnlineBookingTests
 
         Assert.Equal(180_000m, result.FinalTotal);
     }
+
+    // ───────────────────────── Nhật ký cọc: một dòng mỗi đơn online ─────────────────────────
+
+    private static List<string> JournalLines(Scenario scenario) =>
+        scenario.Logger.Entries
+            .Where(e => e.Message.StartsWith(DepositJournal.Marker, StringComparison.Ordinal))
+            .Select(e => e.Message)
+            .ToList();
+
+    [Theory]
+    [InlineData("a", "chiến lược RiskAdjusted | cọc theo TADSS | cọc 50 % (100.000 đ)")]
+    [InlineData("a'", "chiến lược RiskAdjusted | xác nhận, thu tại quầy | không thu cọc online")]
+    [InlineData("b", "chiến lược RiskAdjusted | chờ Quản lý duyệt | không thu cọc online")]
+    [InlineData("c", "chiến lược RiskAdjusted | từ chối đơn | không thu cọc online")]
+    public async Task EveryBranchFromTadss_WritesOneJournalLineWithTheStrategy(string branch, string expected)
+    {
+        var decide = DecisionFor(branch);
+        var scenario = new Scenario { Decision = total => decide(total) with { StrategyName = "RiskAdjustedDecisionStrategy" } };
+
+        try { await scenario.RunAsync(); }
+        catch (AppException ex) when (ex.ErrorCode == ErrorCodes.BookingRejected) { } // nhánh c: đơn bị từ chối vẫn có dòng nhật ký
+
+        var line = Assert.Single(JournalLines(scenario));
+        Assert.Equal($"Nhật ký cọc: đơn BK-ONLINE | {expected}", line);
+        Assert.DoesNotContain(scenario.Customer.FullName, line);
+        Assert.DoesNotContain(scenario.Customer.Email, line);
+    }
+
+    [Fact]
+    public async Task FlagOff_WritesAJournalLineSayingThereWasNoTadssDecision()
+    {
+        var scenario = new Scenario { Decision = DecisionFor("d") };
+
+        await scenario.RunAsync();
+
+        Assert.Equal(
+            "Nhật ký cọc: đơn BK-ONLINE | chiến lược không có (cờ TADSS tắt hoặc TADSS lỗi) | dự phòng cọc 100 % | cọc 100 % (200.000 đ)",
+            Assert.Single(JournalLines(scenario)));
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("b")]
+    [InlineData("c")]
+    public async Task WhenTheGateIsLost_WritesNoJournalLine(string branch)
+    {
+        var scenario = new Scenario { Decision = DecisionFor(branch), GateWins = false };
+
+        await Assert.ThrowsAsync<AppException>(() => scenario.RunAsync());
+
+        Assert.Empty(JournalLines(scenario));
+    }
 }

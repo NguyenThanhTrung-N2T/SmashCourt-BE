@@ -178,6 +178,9 @@ public class BookingApprovalService : IBookingApprovalService
         var decisionId = booking.TadssDecisionId
             ?? throw new InvalidOperationException($"Booking {booking.Id} đã qua bước kiểm nhưng không có tadss_decision_id.");
 
+        // Tên người duyệt cho nhật ký cọc; đọc trước khi gọi TADSS để lỗi đọc (nếu có) không xảy ra sau khi đơn đã ghi
+        var approver = await _userRepo.GetUserByIdAsync(actorId);
+
         // Không hủy theo request: TADSS đã ghi đè thì BE vẫn phải ghi theo dù Quản lý đóng tab
         var result = await _tadss.OverrideAsync(decisionId, request, actorId.ToString(), CancellationToken.None);
         if (!result.IsSuccess)
@@ -195,7 +198,12 @@ public class BookingApprovalService : IBookingApprovalService
 
         var applied = await ApplyOverrideAsync(booking, result.Value, actorId)
             ?? throw await LostGateAsync(booking.Id, decisionId);
-        return ToResult(applied);
+        var approved = ToResult(applied);
+        _logger.LogInformation(DepositJournal.ApprovalTemplate, approved.BookingCode,
+            DepositJournal.Approver(approver?.FullName, actorId),
+            DepositJournal.ApprovalAction(request.Action == TadssOverrideAction.APPROVE),
+            DepositJournal.Deposit(approved.DepositRate, approved.DepositAmount));
+        return approved;
     }
 
     // Ghi kết quả ghi đè vào đơn (dùng cả khi đồng bộ). Trả đơn đọc lại sau commit, hoặc null khi thua câu cập nhật có điều kiện
