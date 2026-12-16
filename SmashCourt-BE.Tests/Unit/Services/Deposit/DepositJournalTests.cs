@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using SmashCourt_BE.Models.Deposit;
 using SmashCourt_BE.Models.Enums;
@@ -60,6 +61,26 @@ public class DepositJournalTests
     [InlineData(0, 0, "cọc 0 % (0 đ)")]
     public void Deposit_PrintsPercentAndAmountTheVietnameseWay(double rate, double amount, string expected) =>
         Assert.Equal(expected, DepositJournal.Deposit((decimal)rate, (decimal)amount));
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("")]      // văn hóa bất biến, như image không có dữ liệu vi-VN
+    [InlineData("vi-VN")]
+    public void Deposit_DoesNotDependOnTheMachineCulture(string culture)
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+
+            Assert.Equal("cọc 79,53 % (222.684 đ)", DepositJournal.Deposit(0.7953m, 222_684m));
+            Assert.Equal("cọc 100 % (1.234.567 đ)", DepositJournal.Deposit(1m, 1_234_567m));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
 
     [Theory]
     [InlineData(null, 1000.0)]

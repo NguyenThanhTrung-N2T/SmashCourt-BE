@@ -18,7 +18,6 @@ public static class DepositJournal
 
     private const string StrategySuffix = "DecisionStrategy";
     private const string NoDeposit = "không thu cọc online";
-    private static readonly CultureInfo Vietnamese = CultureInfo.GetCultureInfo("vi-VN");
 
     // Tên class strategy bỏ hậu tố chung cho gọn (RiskAdjustedDecisionStrategy ⇒ RiskAdjusted); không có quyết định ⇒ nói rõ vì sao
     public static string Strategy(string? strategyName)
@@ -50,7 +49,10 @@ public static class DepositJournal
     {
         if (rate is not { } r || amount is not { } a)
             return NoDeposit;
-        return $"cọc {(r * 100m).ToString("0.##", Vietnamese)} % ({a.ToString("N0", Vietnamese)} đ)";
+        // Không dùng văn hóa vi-VN: image deploy không có đủ dữ liệu văn hóa nên rơi về kiểu Mỹ (79.53, 222,684); tự đổi dấu như câu giải thích cọc
+        var percent = (r * 100m).ToString("0.##", CultureInfo.InvariantCulture).Replace('.', ',');
+        var money = a.ToString("N0", CultureInfo.InvariantCulture).Replace(',', '.');
+        return $"cọc {percent} % ({money} đ)";
     }
 
     public static string ApprovalAction(bool approved) => approved ? "duyệt" : "từ chối";
