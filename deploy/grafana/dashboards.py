@@ -678,6 +678,7 @@ BE = Dashboard(
 _TADSS = 'job="tadss-runtime"'
 _DECISIONS = f'{_TADSS},endpoint="POST api/v3/decisions"'
 _TADSS_DEFAULT = "DefaultDecisionStrategy"
+_TADSS_MOCK = "MockAlternativeDecisionStrategy"
 _COMPARISONS = "tadss_shadow_comparisons_total"
 _NO_SHADOW = "Shadow chưa bật"
 
@@ -686,13 +687,13 @@ def tadss_comparison_violations(window: str) -> str:
     """Số cặp PRIMARY / SHADOW vi phạm trong cửa sổ `window`, theo vai của Default (plan 6D-C Mục 3.7, P6-88).
 
     Giai đoạn shadow (chính Default) vi phạm là `lower`; giai đoạn PRIMARY (shadow Default) vi phạm là `higher` (`lower` lúc đó là bình thường: Default thấp
-    hơn mức đã nâng); `status_changed` luôn là vi phạm; `not_comparable` (một bên fallback cọc 100 %) không tính. Counter của một bộ nhãn chỉ xuất hiện ở lần
+    hơn mức đã nâng); `status_changed` luôn là vi phạm; shadow `MockAlternative` không tính (nó cố ý bỏ qua lịch sử khách và hạ cọc giờ thấp điểm, chỉ để so); `not_comparable` (một bên fallback cọc 100 %) không tính. Counter của một bộ nhãn chỉ xuất hiện ở lần
     tăng đầu nên `increase` không thấy lần đó: cộng thêm số chuỗi mới xuất hiện trong cửa sổ (`unless ... offset`). Dùng chung cho ô dashboard và luật cảnh báo.
     """
     selectors = [
-        f'{_COMPARISONS}{{{_TADSS},primary_strategy="{_TADSS_DEFAULT}",result="lower"}}',
+        f'{_COMPARISONS}{{{_TADSS},primary_strategy="{_TADSS_DEFAULT}",shadow_strategy!="{_TADSS_MOCK}",result="lower"}}',
         f'{_COMPARISONS}{{{_TADSS},shadow_strategy="{_TADSS_DEFAULT}",result="higher"}}',
-        f'{_COMPARISONS}{{{_TADSS},result="status_changed"}}',
+        f'{_COMPARISONS}{{{_TADSS},shadow_strategy!="{_TADSS_MOCK}",result="status_changed"}}',
     ]
     increases = [f"(sum(increase({selector}[{window}])) or vector(0))" for selector in selectors]
     new_series = [f"(count({selector} unless {selector} offset {window}) or vector(0))" for selector in selectors]

@@ -130,10 +130,17 @@ services:
       Tadss__Strategies__Default__OffPeakDiscountRate: "0.3"
       Tadss__Strategies__Default__OffPeakDiscountTiers__0: STANDARD
       Tadss__Strategies__Default__OffPeakDiscountTiers__1: SILVER
-      # Giai đoạn shadow của chiến lược cọc RiskAdjusted: khách vẫn nhận quyết định của Default, RiskAdjusted chỉ ghi bản SHADOW để so
+      # Ba chiến lược cọc chạy trên mọi đơn: khách có lịch sử thiệt hại (không đến, hủy sát giờ) nhận mức cọc của RiskAdjusted, khách còn lại nhận Default;
+      # hai chiến lược còn lại chạy shadow (chỉ ghi bản SHADOW để so, không ảnh hưởng khách). MockAlternative không bao giờ là chiến lược chính
+      Tadss__Routing__Rules__0__Name: adverse-history
+      Tadss__Routing__Rules__0__Strategy: RiskAdjustedDecisionStrategy
+      Tadss__Routing__Rules__0__When__HasAdverseHistory: "true"
       Tadss__Shadow__Enabled: "true"
       Tadss__Shadow__Strategy: RiskAdjustedDecisionStrategy
+      Tadss__Shadow__AdditionalStrategies__0: DefaultDecisionStrategy
+      Tadss__Shadow__AdditionalStrategies__1: MockAlternativeDecisionStrategy
       Tadss__Shadow__SampleRate: "1"
+      Tadss__Shadow__QueueCapacity: "512"
       Tadss__Security__ApiKeys__0__ClientId: smashcourt-be
       Tadss__Security__ApiKeys__0__KeySha256: ${TADSS_API_KEY_SHA256:?}
       Tadss__Telemetry__Enabled: "true"
