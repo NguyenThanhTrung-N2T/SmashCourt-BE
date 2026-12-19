@@ -1,0 +1,23 @@
+{
+  "decisionId": "0f9c7e5a-0000-4000-8000-00000000d004",
+  "reservationId": "5b0a6f0e-7c0d-4a0e-9a64-0c2e7f1b9a11",
+  "status": "APPROVED",
+  "deposit": { "rate": 0.8, "amount": 182400, "currency": "VND" },
+  "strategyName": "RiskAdjustedDecisionStrategy",
+  "strategyVersion": "1.0.0",
+  "executionType": "AUTOMATED",
+  "fallbackUsed": false,
+  "reasonCode": "RISK_ADJUSTED_DEPOSIT",
+  "reasons": ["Khách có lần không đến gần đây, nâng cọc từ 50% lên 80%."],
+  "recommendations": [],
+  "approvalExpiresAt": null,
+  "evaluatedAt": "2026-11-18T02:15:00.041Z",
+  "riskAssessment": {
+    "baseDepositRate": 0.5,
+    "riskScore": 0.31,
+    "adverseCount": 1,
+    "settledCount": 14,
+    "lastAdverseAt": "2026-11-03T21:00:00+07:00",
+    "completionsToBaseRate": 4
+  }
+}

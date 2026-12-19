@@ -28,6 +28,10 @@ namespace SmashCourt_BE.Repositories
                 .Include(p => p.Invoice)
                     .ThenInclude(i => i.Booking)
                         .ThenInclude(b => b.Branch)
+                // IPN tăng lượt khuyến mãi theo BookingPromotion; thiếu Include thì đơn online không bao giờ được tính lượt
+                .Include(p => p.Invoice)
+                    .ThenInclude(i => i.Booking)
+                        .ThenInclude(b => b.BookingPromotion)
                 .FirstOrDefaultAsync(p => p.TransactionRef == transactionRef);
         }
 
@@ -61,10 +65,21 @@ namespace SmashCourt_BE.Repositories
             return payment;
         }
 
-        public async Task UpdateAsync(Payment payment)
+        public async Task AddRefundedAmountAsync(Guid paymentId, decimal amount, DateTime nowUtc)
         {
-            _context.Payments.Update(payment);
-            await _context.SaveChangesAsync();
+            if (amount <= 0)
+                throw new ArgumentOutOfRangeException(nameof(amount), amount, "Số tiền hoàn phải dương.");
+            if (nowUtc.Kind != DateTimeKind.Utc)
+                throw new ArgumentException("Mốc thời gian phải có Kind = Utc.", nameof(nowUtc));
+
+            var rows = await _context.Payments
+                .Where(p => p.Id == paymentId && p.Status == PaymentTxStatus.SUCCESS && p.RefundedAmount + amount <= p.Amount)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.RefundedAmount, p => p.RefundedAmount + amount)
+                    .SetProperty(p => p.UpdatedAt, nowUtc));
+            if (rows != 1)
+                throw new InvalidOperationException(
+                    $"Không cộng được {amount:N0} đ đã hoàn vào Payment {paymentId}: Payment không còn SUCCESS hoặc số đã hoàn sẽ vượt số đã thu.");
         }
         public async Task<decimal> GetCollectedAmountAsync(Guid invoiceId)
         {
@@ -74,6 +89,42 @@ namespace SmashCourt_BE.Repositories
                     p.Status == PaymentTxStatus.SUCCESS)
                 .SumAsync(p => p.Amount - p.RefundedAmount);
         }
+        public async Task<bool> TryMarkSuccessAsync(Guid paymentId, DateTime nowUtc)
+        {
+            return await _context.Payments
+                .Where(p => p.Id == paymentId && p.Status != PaymentTxStatus.SUCCESS)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Status, PaymentTxStatus.SUCCESS)
+                    .SetProperty(p => p.PaidAt, (DateTime?)nowUtc)
+                    .SetProperty(p => p.UpdatedAt, nowUtc)) == 1;
+        }
+
+        public async Task<bool> TryFailPendingAsync(Guid paymentId, DateTime nowUtc)
+        {
+            return await _context.Payments
+                .Where(p => p.Id == paymentId && p.Status == PaymentTxStatus.PENDING)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Status, PaymentTxStatus.FAILED)
+                    .SetProperty(p => p.UpdatedAt, nowUtc)) == 1;
+        }
+
+        public async Task<int> FailPendingByInvoiceAsync(Guid invoiceId, Guid? exceptPaymentId, DateTime nowUtc)
+        {
+            return await _context.Payments
+                .Where(p => p.InvoiceId == invoiceId && p.Status == PaymentTxStatus.PENDING && p.Id != exceptPaymentId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Status, PaymentTxStatus.FAILED)
+                    .SetProperty(p => p.UpdatedAt, nowUtc));
+        }
+
+        public async Task<List<Payment>> GetSuccessfulByInvoiceAsync(Guid invoiceId)
+        {
+            return await _context.Payments
+                .AsNoTracking()
+                .Where(p => p.InvoiceId == invoiceId && p.Status == PaymentTxStatus.SUCCESS)
+                .ToListAsync();
+        }
+
         public async Task CreateIpnLogAsync(PaymentIpnLog log)
         {
             _context.PaymentIpnLogs.Add(log);

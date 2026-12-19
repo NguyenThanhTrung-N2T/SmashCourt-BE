@@ -26,3 +26,14 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# Kết quả chạy test sinh ra (coverage, hang dump của --blame-hang...): không commit
+SmashCourt-BE.Tests/TestResults/
+/TestResults/
+# Cờ đổi lúc chạy (Extensions/RuntimeConfigExtensions): chỉ bản deploy có, nằm trong volume; tạo ở máy dev thì không commit
+/runtime-config/
+*.dmp
+
+# Bytecode Python (deploy/grafana/*.py): máy tự sinh, không commit
+__pycache__/
+*.pyc
