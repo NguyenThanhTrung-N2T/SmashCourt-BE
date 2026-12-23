@@ -44,4 +44,13 @@ public class OnlinePaymentStarter : IOnlinePaymentStarter
         });
         return link.Url;
     }
+
+    public string Reopen(Payment pending, string reference, string orderInfo, DateTime linkExpiresAtUtc)
+    {
+        var request = new GatewayPaymentRequest(reference, pending.Amount, orderInfo, pending.CreatedAt, linkExpiresAtUtc)
+        {
+            TransactionRef = pending.TransactionRef
+        };
+        return _gateways.Get(pending.Method).CreatePaymentLink(request).Url;
+    }
 }

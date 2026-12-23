@@ -14,4 +14,8 @@ public sealed record GatewayPaymentResult(
     bool IsSuccess,
     decimal? Amount,
     string ResponseCode,
-    string RawPayload);
+    string RawPayload)
+{
+    /// <summary>Khách bấm hủy ở trang của cổng: chưa trả tiền nhưng link vẫn trả được, nên không phải giao dịch hỏng</summary>
+    public bool IsCancelledByCustomer { get; init; }
+}

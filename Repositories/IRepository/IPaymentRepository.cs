@@ -23,6 +23,9 @@ namespace SmashCourt_BE.Repositories.IRepository
         // Thanh toán thất bại: chỉ Payment còn PENDING; false với link cũ hoặc kết quả lặp
         Task<bool> TryFailPendingAsync(Guid paymentId, DateTime nowUtc);
 
+        // Payment còn PENDING của đơn đang chờ thanh toán, kèm hóa đơn (không track); null khi không có. Gọi sau khi khóa đơn
+        Task<Payment?> GetPendingByInvoiceAsync(Guid invoiceId);
+
         // Đánh FAILED mọi Payment còn PENDING của hóa đơn, trừ exceptPaymentId; trả số dòng đã đổi
         Task<int> FailPendingByInvoiceAsync(Guid invoiceId, Guid? exceptPaymentId, DateTime nowUtc);
 

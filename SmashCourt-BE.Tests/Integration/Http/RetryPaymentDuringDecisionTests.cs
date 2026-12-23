@@ -99,7 +99,7 @@ public sealed class RetryPaymentDuringDecisionTests(PostgreSqlIntegrationFixture
 
     [Fact]
     [Trait("Catalog", "BE-IT-28")]
-    public async Task RetryAfterTheDecision_Approved_ChargesTheDepositWithANewLink()
+    public async Task RetryAfterTheDecision_Approved_GivesBackTheDepositLink()
     {
         // Đối chứng: thanh toán lại sau khi đã có mức cọc vẫn chạy như cũ
         var tadss = await GetTadssAsync();
@@ -116,8 +116,7 @@ public sealed class RetryPaymentDuringDecisionTests(PostgreSqlIntegrationFixture
         var data = JsonDocument.Parse(retry.Body).RootElement.GetProperty("data");
         Assert.Equal(60_000m, VnPayAmount(data.GetProperty("paymentUrl").GetString()!));
         var final = await RequireBookingAsync(call.BookingId);
-        // Payment cũ của transaction 2 bị đánh FAILED, Payment mới cùng số cọc
-        Assert.Equal(2, final.Invoice?.Payments.Count);
-        Assert.All(final.Invoice!.Payments, p => Assert.Equal(60_000m, p.Amount));
+        // Giao dịch của transaction 2 chưa có kết quả nên được đưa lại, không có Payment thứ hai
+        Assert.Equal(60_000m, Assert.Single(final.Invoice!.Payments).Amount);
     }
 }

@@ -86,15 +86,20 @@ public abstract class PaymentCancellationTestBase(PostgreSqlIntegrationFixture d
         return new Order(pending.BookingId, pending.Customer, pending.Court, payment.TransactionRef!, 60_000m);
     }
 
-    /// <summary>Bấm "Thanh toán lại / Thanh toán cọc", trả về Payment chờ vừa tạo (link cũ, nếu có, thành FAILED).</summary>
+    /// <summary>
+    /// Bấm "Thanh toán lại / Thanh toán cọc", trả về Payment chờ vừa tạo. BE chỉ tạo giao dịch mới khi giao dịch trước đã hỏng, nên giao dịch
+    /// đang chờ (nếu có) được báo thẻ lỗi trước.
+    /// </summary>
     protected async Task<Payment> StartPaymentAsync(User customer, Guid bookingId)
     {
+        foreach (var open in (await RequireBookingAsync(bookingId)).Invoice!.Payments.Where(p => p.Status == PaymentTxStatus.PENDING))
+            Assert.Equal(HttpStatusCode.OK, await IpnAsync(open.TransactionRef!, open.Amount, success: false));
         await AssertApiStatusAsync(HttpStatusCode.OK, await RetryAsync(customer, bookingId));
         return (await RequireBookingAsync(bookingId)).Invoice!.Payments.Single(p => p.Status == PaymentTxStatus.PENDING);
     }
 
     /// <summary>
-    /// Khách trả cả hai link (link cũ vẫn trả được tới hạn link của chính nó sau "Thanh toán lại", P6-27; BE không hủy link phía VNPay):
+    /// Lưới an toàn: cổng báo giao dịch đầu hỏng rồi vẫn nhận tiền của nó (BE không hủy được link phía VNPay), nên cả hai giao dịch có tiền:
     /// link mới về trước và xác nhận đơn, link cũ về sau thành khoản trả thêm. Trả về số tiền mỗi lần.
     /// </summary>
     protected async Task<decimal> PayBothLinksAsync(User customer, Guid bookingId)
@@ -158,10 +163,10 @@ public abstract class PaymentCancellationTestBase(PostgreSqlIntegrationFixture d
 
     // ───────────────────────── Gọi API ─────────────────────────
 
-    protected async Task<HttpStatusCode> IpnAsync(string transactionRef, decimal amount, bool success = true)
+    protected async Task<HttpStatusCode> IpnAsync(string transactionRef, decimal amount, bool success = true, string failureCode = "51")
     {
         using var response = await (await CreateAnonymousClientAsync())
-            .GetAsync($"/api/payments/vnpay/ipn?{SignedIpnQuery(transactionRef, amount, success)}");
+            .GetAsync($"/api/payments/vnpay/ipn?{SignedIpnQuery(transactionRef, amount, success, failureCode)}");
         return response.StatusCode;
     }
 

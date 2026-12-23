@@ -314,14 +314,14 @@ public abstract class OnlineBookingTestBase(PostgreSqlIntegrationFixture databas
 
     /// <summary>
     /// IPN giả có chữ ký đúng: ký HMAC-SHA512 bằng <c>VnPay:HashSecret</c> của host theo đúng cách <c>VnPayService.VerifyIpn</c> kiểm
-    /// (khóa vnp_* sắp xếp ordinal, giá trị URL-encode).
+    /// (khóa vnp_* sắp xếp ordinal, giá trị URL-encode). Thất bại mặc định là mã 51 (thẻ không đủ tiền); 24 là khách bấm hủy ở VNPay.
     /// </summary>
-    protected static string SignedIpnQuery(string transactionRef, decimal amount, bool success = true)
+    protected static string SignedIpnQuery(string transactionRef, decimal amount, bool success = true, string failureCode = "51")
     {
         var fields = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["vnp_Amount"] = ((long)(amount * 100)).ToString(),
-            ["vnp_ResponseCode"] = success ? "00" : "24",
+            ["vnp_ResponseCode"] = success ? "00" : failureCode,
             ["vnp_TransactionStatus"] = success ? "00" : "02",
             ["vnp_TxnRef"] = transactionRef,
             ["vnp_TmnCode"] = SmashCourtWebApplicationFactory.VnPayTmnCode,

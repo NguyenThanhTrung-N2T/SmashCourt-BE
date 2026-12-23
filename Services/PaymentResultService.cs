@@ -96,6 +96,13 @@ public class PaymentResultService : IPaymentResultService
 
         if (result.IsSuccess)
             await ApplySuccessAsync(payment, booking, now);
+        else if (result.IsCancelledByCustomer)
+        {
+            // Link của giao dịch này vẫn trả được: giữ Payment chờ và giữ nguyên hạn, "Thanh toán lại" sẽ đưa lại đúng link
+            _logger.LogInformation("Khách hủy ở trang thanh toán của giao dịch {Ref}, booking {BookingId} giữ nguyên",
+                result.TransactionRef, booking.Id);
+            _metrics.RecordPaymentResult(BookingFlowMetrics.PaymentFailed);
+        }
         else
             await ApplyFailureAsync(payment, booking, result.ResponseCode, now);
     }
