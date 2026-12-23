@@ -87,15 +87,6 @@ namespace SmashCourt_BE.Services
                     "Đơn đặt sân đã hết hạn thanh toán, vui lòng đặt lại",
                     ErrorCodes.BadRequest);
 
-            // Hạn mới không rút ngắn hạn hiện tại và không vượt hạn giữ chỗ
-            if (!PaymentHoldPolicy.TryForRetry(now, invoice.ExpiresAt.Value, holdDeadline, settings.RetryExtendMinutes, out var window))
-                throw new AppException(400, "Đã hết thời gian giữ chỗ, vui lòng đặt lại", ErrorCodes.PaymentHoldExpired);
-            var newExpiresAt = window.ExpiresAt;
-
-            // Link phải hết hạn trước hạn thanh toán một khoảng đệm và còn sống tối thiểu 1' (P6-27); không đủ thì không gia hạn, không tạo link
-            if (!PaymentHoldPolicy.TryGetPaymentLinkExpiry(now, newExpiresAt, settings.PaymentLinkBufferMinutes, out var linkExpiresAt))
-                throw new AppException(400, "Không còn đủ thời gian thanh toán, vui lòng đặt lại", ErrorCodes.PaymentHoldExpired);
-
             // Thu online đúng tiền cọc đã chốt. Có nguồn cọc mà thiếu số tiền là dữ liệu hỏng: không đoán số tiền thu
             var amount = invoice.DepositAmount
                 ?? throw new InvalidOperationException($"Hóa đơn {invoice.Id} có nguồn cọc {invoice.DepositSource} nhưng không có số tiền cọc.");
@@ -110,23 +101,45 @@ namespace SmashCourt_BE.Services
                 .Select(p => (PaymentTxMethod?)p.Method)
                 .FirstOrDefault() ?? PaymentTxMethod.VNPAY;
 
+            var orderInfo = $"Dat san {StringHelper.RemoveDiacritics(courtNames)}";
+
             string paymentUrl;
+            DateTime expiresAt;
+            DateTime linkExpiresAt;
             using (var transaction = TransactionScopeHelper.ReadCommitted())
             {
-                // Đơn vừa bị hủy hoặc vừa được thanh toán thì không kéo hạn, không tạo link
-                if (!await _bookingRepo.ExtendPaymentWindowAsync(bookingId, newExpiresAt, now))
-                    throw new AppException(409, "Đơn đặt sân vừa thay đổi trạng thái, vui lòng tải lại", ErrorCodes.Conflict);
+                // Khóa trước khi xem giao dịch cũ để hai lần bấm cùng lúc không tạo hai link
+                await _bookingRepo.LockAsync(bookingId);
+                var pending = await _paymentRepo.GetPendingByInvoiceAsync(invoice.Id);
+                if (pending != null)
+                {
+                    // Giao dịch cũ chưa có kết quả thì có thể đã trả mà kết quả chưa về, hoặc vẫn còn trả được: tạo thêm giao dịch là khách có
+                    // thể bị trừ tiền hai lần. Đưa lại đúng link đó, không gia hạn; link sắp hoặc đã hết hạn thì từ chối
+                    expiresAt = pending.Invoice.ExpiresAt ?? invoice.ExpiresAt.Value;
+                    linkExpiresAt = RequireLinkExpiry(now, expiresAt, settings);
+                    paymentUrl = _paymentStarter.Reopen(pending, booking.Id.ToString(), orderInfo, linkExpiresAt);
+                }
+                else
+                {
+                    // Hạn mới không rút ngắn hạn hiện tại và không vượt hạn giữ chỗ
+                    if (!PaymentHoldPolicy.TryForRetry(now, invoice.ExpiresAt.Value, holdDeadline, settings.RetryExtendMinutes, out var window))
+                        throw new AppException(400, "Đã hết thời gian giữ chỗ, vui lòng đặt lại", ErrorCodes.PaymentHoldExpired);
+                    expiresAt = window.ExpiresAt;
+                    linkExpiresAt = RequireLinkExpiry(now, expiresAt, settings);
 
-                await _paymentRepo.FailPendingByInvoiceAsync(invoice.Id, exceptPaymentId: null, now);
-                paymentUrl = await _paymentStarter.StartAsync(
-                    invoice.Id, booking.Id.ToString(), amount, $"Thanh toan lai {StringHelper.RemoveDiacritics(courtNames)}", method, now,
-                    linkExpiresAt);
+                    // Đơn vừa bị hủy hoặc vừa được thanh toán thì không kéo hạn, không tạo link
+                    if (!await _bookingRepo.ExtendPaymentWindowAsync(bookingId, expiresAt, now))
+                        throw new AppException(409, "Đơn đặt sân vừa thay đổi trạng thái, vui lòng tải lại", ErrorCodes.Conflict);
+
+                    paymentUrl = await _paymentStarter.StartAsync(
+                        invoice.Id, booking.Id.ToString(), amount, orderInfo, method, now, linkExpiresAt);
+                }
                 transaction.Complete();
             }
 
             _logger.LogInformation(
-                "Thanh toán lại booking {BookingId} của khách {CustomerId}: {Amount} đ qua {Method}, hạn mới {ExpiresAt}",
-                bookingId, customerId, amount, method, newExpiresAt);
+                "Thanh toán lại booking {BookingId} của khách {CustomerId}: {Amount} đ qua {Method}, hạn {ExpiresAt}",
+                bookingId, customerId, amount, method, expiresAt);
 
             // Cùng DTO với đặt sân online (luôn PENDING); trường cọc đọc từ hóa đơn, đơn cũ là null
             var deposit = DepositFieldsMapper.FromInvoice(booking.Status, invoice);
@@ -136,7 +149,7 @@ namespace SmashCourt_BE.Services
                 BookingCode = booking.BookingCode,
                 Status = booking.Status.ToString(),
                 PaymentUrl = paymentUrl,
-                ExpiresAt = newExpiresAt,
+                ExpiresAt = expiresAt,
                 PaymentLinkExpiresAt = linkExpiresAt,
                 FinalTotal = invoice.FinalTotal,
                 DepositRate = deposit?.Rate,
@@ -147,6 +160,12 @@ namespace SmashCourt_BE.Services
                 ApprovalExpiresAt = booking.ApprovalExpiresAt
             };
         }
+
+        // Link phải hết hạn trước hạn thanh toán một khoảng đệm và còn sống tối thiểu 1 phút; không đủ thì khách phải đặt lại
+        private static DateTime RequireLinkExpiry(DateTime now, DateTime expiresAt, BookingPaymentSettings settings) =>
+            PaymentHoldPolicy.TryGetPaymentLinkExpiry(now, expiresAt, settings.PaymentLinkBufferMinutes, out var linkExpiresAt)
+                ? linkExpiresAt
+                : throw new AppException(400, "Không còn đủ thời gian thanh toán, vui lòng đặt lại", ErrorCodes.PaymentHoldExpired);
 
         public Task HandleVnPayIpnAsync(IQueryCollection query, HttpRequest request) =>
             _paymentResults.ApplyAsync(_gateways.Get(PaymentTxMethod.VNPAY).ReadResult(query));

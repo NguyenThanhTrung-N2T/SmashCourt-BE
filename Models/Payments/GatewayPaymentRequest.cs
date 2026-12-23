@@ -5,4 +5,8 @@ namespace SmashCourt_BE.Models.Payments;
 /// sang định dạng của mình; hạn link do nghiệp vụ tính (PaymentHoldPolicy.TryGetPaymentLinkExpiry, P6-27).
 /// </summary>
 public sealed record GatewayPaymentRequest(
-    string Reference, decimal Amount, string OrderInfo, DateTime CreatedAtUtc, DateTime ExpiresAtUtc);
+    string Reference, decimal Amount, string OrderInfo, DateTime CreatedAtUtc, DateTime ExpiresAtUtc)
+{
+    /// <summary>Mã giao dịch đang chờ khi dựng lại link của nó; null thì cổng sinh mã mới</summary>
+    public string? TransactionRef { get; init; }
+}

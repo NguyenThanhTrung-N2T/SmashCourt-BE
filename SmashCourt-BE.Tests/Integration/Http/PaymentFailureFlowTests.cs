@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using SmashCourt_BE.Common;
+using SmashCourt_BE.Models.Entities;
 using SmashCourt_BE.Models.Enums;
 
 namespace SmashCourt_BE.Tests.Integration.Http;
@@ -95,7 +96,7 @@ public sealed class PaymentFailureFlowTests(PostgreSqlIntegrationFixture databas
     public async Task DeclineOfAnOldLink_DoesNotTouchTheOrderPayingWithTheNewLink()
     {
         var order = await BookPendingAsync();
-        await AssertApiStatusAsync(HttpStatusCode.OK, await RetryAsync(order.Customer, order.BookingId));
+        await StartPaymentAsync(order.Customer, order.BookingId);
         var expiresBefore = (await RequireBookingAsync(order.BookingId)).Invoice!.ExpiresAt;
 
         Assert.Equal(HttpStatusCode.OK, await IpnAsync(order.TransactionRef, order.Amount, success: false));
@@ -245,10 +246,9 @@ public sealed class PaymentFailureFlowTests(PostgreSqlIntegrationFixture databas
     [Fact]
     public async Task SecondLinkPaidAfterTheFirst_IsRecordedWithoutChangingTheBooking()
     {
-        // VNPAY.NET không gửi hạn phiên: link cũ vẫn trả được sau "Thanh toán lại"
+        // Lưới an toàn: cổng đã báo link đầu hỏng (nên BE tạo link mới) mà vẫn nhận tiền của nó
         var order = await BookPendingAsync();
-        await AssertApiStatusAsync(HttpStatusCode.OK, await RetryAsync(order.Customer, order.BookingId));
-        var second = (await RequireBookingAsync(order.BookingId)).Invoice!.Payments.Single(p => p.Status == PaymentTxStatus.PENDING);
+        var second = await StartPaymentAsync(order.Customer, order.BookingId);
 
         Assert.Equal(HttpStatusCode.OK, await IpnAsync(second.TransactionRef!, order.Amount));
         Assert.Equal(HttpStatusCode.OK, await IpnAsync(order.TransactionRef, order.Amount));
@@ -257,5 +257,185 @@ public sealed class PaymentFailureFlowTests(PostgreSqlIntegrationFixture databas
         Assert.Equal(BookingStatus.PAID_ONLINE, booking.Status);
         Assert.Equal(2, booking.Invoice!.Payments.Count(p => p.Status == PaymentTxStatus.SUCCESS));
         Assert.Empty(await ReadRefundsAsync(order.BookingId));
+    }
+
+    // ───────────────────────── Mỗi đơn chỉ có một link trả được ─────────────────────────
+
+    private static string TxnRefOf(ApiCall call) => QueryHelpers.ParseQuery(new Uri(call.DataString("paymentUrl")!).Query)["vnp_TxnRef"].ToString();
+
+    private async Task<Payment> OnlyPaymentAsync(Guid bookingId) => Assert.Single((await RequireBookingAsync(bookingId)).Invoice!.Payments);
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-07")]
+    public async Task RetryWhileTheTransactionIsOpen_ReturnsTheSameLinkAndChangesNothing()
+    {
+        var court = await SeedCourtAsync(200_000m);
+        var (call, customer) = await BookAsync(court);
+        await AssertStatusAsync(HttpStatusCode.Created, call);
+        var before = await RequireBookingAsync(call.BookingId);
+
+        var retry = await RetryAsync(customer, call.BookingId);
+
+        await AssertApiStatusAsync(HttpStatusCode.OK, retry);
+        // Trùng từng ký tự, kể cả chữ ký: cùng mã giao dịch, số tiền, nội dung, lúc tạo, hạn
+        Assert.Equal(call.DataString("paymentUrl"), retry.DataString("paymentUrl"));
+        Assert.Equal(call.DataString("expiresAt"), retry.DataString("expiresAt"));
+        Assert.Equal(call.DataString("paymentLinkExpiresAt"), retry.DataString("paymentLinkExpiresAt"));
+        var payment = await OnlyPaymentAsync(call.BookingId);
+        Assert.Equal(PaymentTxStatus.PENDING, payment.Status);
+        Assert.Equal(before.Invoice!.ExpiresAt, (await RequireBookingAsync(call.BookingId)).Invoice!.ExpiresAt);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-07")]
+    public async Task PaidButIpnNotArrived_RetryGivesTheSameTransaction_AndTheOrderIsPaidOnce()
+    {
+        // Ca dễ gặp nhất: khách đã trả, đơn chưa kịp cập nhật nên bấm "Thanh toán lại"; cổng sẽ chặn vì đúng giao dịch đã trả
+        var order = await BookPendingAsync();
+
+        var retry = await RetryAsync(order.Customer, order.BookingId);
+        await AssertApiStatusAsync(HttpStatusCode.OK, retry);
+        Assert.Equal(order.TransactionRef, TxnRefOf(retry));
+
+        Assert.Equal(HttpStatusCode.OK, await IpnAsync(order.TransactionRef, order.Amount));
+
+        var booking = await RequireBookingAsync(order.BookingId);
+        Assert.Equal(BookingStatus.PAID_ONLINE, booking.Status);
+        Assert.Equal(PaymentTxStatus.SUCCESS, Assert.Single(booking.Invoice!.Payments).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await RetryAsync(order.Customer, order.BookingId)).Status);
+        Assert.Single((await RequireBookingAsync(order.BookingId)).Invoice!.Payments);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-21")]
+    public async Task CancelledAtTheGateway_KeepsTheTransactionAndDeadline_ThenTheSameLinkIsPaid()
+    {
+        // VNPay vẫn cho trả link đã bấm hủy (thử sandbox 23/12): coi là giao dịch hỏng rồi tạo link mới thì khách có hai link trả được
+        var order = await BookPendingAsync();
+        var before = await ReadApprovalBookingAsync(order.BookingId);
+
+        Assert.Equal(HttpStatusCode.OK, await IpnAsync(order.TransactionRef, order.Amount, success: false, failureCode: "24"));
+
+        var after = await ReadApprovalBookingAsync(order.BookingId);
+        Assert.Equal(BookingStatus.PENDING, after.Status);
+        Assert.Equal(PaymentTxStatus.PENDING, Assert.Single(after.Invoice!.Payments).Status);
+        Assert.Equal(before.Invoice!.ExpiresAt, after.Invoice.ExpiresAt);
+        Assert.Equal(before.SlotLocks.Select(l => l.ExpiresAt), after.SlotLocks.Select(l => l.ExpiresAt));
+
+        var retry = await RetryAsync(order.Customer, order.BookingId);
+        await AssertApiStatusAsync(HttpStatusCode.OK, retry);
+        Assert.Equal(order.TransactionRef, TxnRefOf(retry));
+        Assert.Equal(HttpStatusCode.OK, await IpnAsync(order.TransactionRef, order.Amount));
+        Assert.Equal(BookingStatus.PAID_ONLINE, (await RequireBookingAsync(order.BookingId)).Status);
+        Assert.Equal(PaymentTxStatus.SUCCESS, (await OnlyPaymentAsync(order.BookingId)).Status);
+
+        // Kết quả hủy tới trễ, sau khi đã trả: không đổi gì
+        Assert.Equal(HttpStatusCode.OK, await IpnAsync(order.TransactionRef, order.Amount, success: false, failureCode: "24"));
+        Assert.Equal(BookingStatus.PAID_ONLINE, (await RequireBookingAsync(order.BookingId)).Status);
+        Assert.Equal(PaymentTxStatus.SUCCESS, (await OnlyPaymentAsync(order.BookingId)).Status);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-21")]
+    public async Task CancelledAtTheGatewayThenAbandoned_PaymentExpiryJobStillFreesTheSlot()
+    {
+        var order = await BookPendingAsync();
+        await IpnAsync(order.TransactionRef, order.Amount, success: false, failureCode: "24");
+        await WithDbAsync(db => db.Invoices.Where(i => i.BookingId == order.BookingId).ExecuteUpdateAsync(s => s
+            .SetProperty(i => i.CreatedAt, DateTime.UtcNow.AddMinutes(-30))
+            .SetProperty(i => i.ExpiresAt, (DateTime?)DateTime.UtcNow.AddSeconds(-1))));
+
+        await RunPaymentExpiryJobAsync();
+
+        var booking = await ReadApprovalBookingAsync(order.BookingId);
+        Assert.Equal((BookingStatus.CANCELLED, BookingCancelReason.PAYMENT_EXPIRED), (booking.Status, booking.CancelReason));
+        Assert.Empty(booking.SlotLocks);
+        Assert.Equal(PaymentTxStatus.FAILED, Assert.Single(booking.Invoice!.Payments).Status);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-07")]
+    public async Task LinkExpiredWithoutAResult_RetryIsRefused_AndTheLateIpnStillConfirmsTheOrder()
+    {
+        // Còn 90 giây tới hạn thanh toán: link (hết hạn sớm hơn 2 phút) đã chết, hạn giữ chỗ còn nhiều. Khách có thể đã trả sát giờ
+        var order = await BookPendingAsync();
+        await WithDbAsync(db => db.Invoices.Where(i => i.BookingId == order.BookingId)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.ExpiresAt, (DateTime?)DateTime.UtcNow.AddSeconds(90))));
+
+        var retry = await RetryAsync(order.Customer, order.BookingId);
+
+        Assert.Equal((HttpStatusCode.BadRequest, ErrorCodes.PaymentHoldExpired), (retry.Status, retry.Code));
+        Assert.Equal(PaymentTxStatus.PENDING, (await OnlyPaymentAsync(order.BookingId)).Status);
+        Assert.Equal(HttpStatusCode.OK, await IpnAsync(order.TransactionRef, order.Amount));
+        Assert.Equal(BookingStatus.PAID_ONLINE, (await RequireBookingAsync(order.BookingId)).Status);
+        Assert.Equal(PaymentTxStatus.SUCCESS, (await OnlyPaymentAsync(order.BookingId)).Status);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-07")]
+    public async Task TwoRetriesAtOnceAfterACardFailure_ShareOneNewTransaction()
+    {
+        var order = await BookPendingAsync();
+        await IpnAsync(order.TransactionRef, order.Amount, success: false);
+        var factory = await GetFactoryAsync();
+        Task<ApiCall> first, second;
+        await using (var gate = await BookingRowLockGate.HoldAsync(factory.Services, order.BookingId))
+        {
+            first = RetryAsync(order.Customer, order.BookingId);
+            await gate.WaitForBlockedAsync(1, first);
+            second = RetryAsync(order.Customer, order.BookingId);
+            await gate.WaitForBlockedAsync(2, first, second);
+            await gate.ReleaseAsync();
+            await Task.WhenAll(first, second);
+        }
+
+        await AssertApiStatusAsync(HttpStatusCode.OK, await first);
+        await AssertApiStatusAsync(HttpStatusCode.OK, await second);
+        Assert.Equal((await first).DataString("paymentUrl"), (await second).DataString("paymentUrl"));
+        Assert.NotEqual(order.TransactionRef, TxnRefOf(await first));
+        Assert.Equal((await first).DataString("expiresAt"), (await second).DataString("expiresAt"));
+        var payments = (await RequireBookingAsync(order.BookingId)).Invoice!.Payments;
+        Assert.Equal(2, payments.Count);
+        Assert.Equal(TxnRefOf(await first), Assert.Single(payments, p => p.Status == PaymentTxStatus.PENDING).TransactionRef);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-07")]
+    public async Task IpnArrivesJustBeforeTheRetry_RetryCreatesNoLink()
+    {
+        // Lệnh thanh toán lại đã đọc đơn còn chờ rồi mới đợi khóa sau IPN
+        var order = await BookPendingAsync();
+        var factory = await GetFactoryAsync();
+        Task<HttpStatusCode> ipn;
+        Task<ApiCall> retry;
+        await using (var gate = await BookingRowLockGate.HoldAsync(factory.Services, order.BookingId))
+        {
+            ipn = IpnAsync(order.TransactionRef, order.Amount);
+            await gate.WaitForBlockedAsync(1, ipn);
+            retry = RetryAsync(order.Customer, order.BookingId);
+            await gate.WaitForBlockedAsync(2, ipn, retry);
+            await gate.ReleaseAsync();
+            await Task.WhenAll(ipn, retry);
+        }
+
+        Assert.Equal((HttpStatusCode.Conflict, ErrorCodes.Conflict), ((await retry).Status, (await retry).Code));
+        Assert.Equal(BookingStatus.PAID_ONLINE, (await RequireBookingAsync(order.BookingId)).Status);
+        Assert.Equal(PaymentTxStatus.SUCCESS, (await OnlyPaymentAsync(order.BookingId)).Status);
+    }
+
+    [Fact]
+    [Trait("Catalog", "BE-IT-07")]
+    public async Task ApprovedDeposit_PressingPayTwice_GivesOneTransaction()
+    {
+        var pending = await ApproveDepositAsync();
+
+        var first = await RetryAsync(pending.Customer, pending.BookingId);
+        var second = await RetryAsync(pending.Customer, pending.BookingId);
+
+        await AssertApiStatusAsync(HttpStatusCode.OK, first);
+        await AssertApiStatusAsync(HttpStatusCode.OK, second);
+        Assert.Equal(first.DataString("paymentUrl"), second.DataString("paymentUrl"));
+        var payment = await OnlyPaymentAsync(pending.BookingId);
+        Assert.Equal((PaymentTxStatus.PENDING, 60_000m), (payment.Status, payment.Amount));
     }
 }

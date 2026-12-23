@@ -266,16 +266,85 @@ public class PaymentServiceRetryDepositTests
         Assert.Equal(Created.AddMinutes(8), result.PaymentLinkExpiresAt); // hạn 09:13 − 5'
     }
 
-    [Fact]
-    public async Task Retry_VoidsOpenLinksAndUsesTheSameGatewayAsBefore()
+    // ── Giao dịch trước chưa có kết quả ───────────────────────────────────
+
+    private void OpenTransaction(Booking booking)
+    {
+        var payment = TestDataFactory.CreatePayment(booking.Invoice!.Id, 60_000m, PaymentTxStatus.PENDING, PaymentTxMethod.VNPAY);
+        payment.TransactionRef = "TX-OPEN";
+        payment.CreatedAt = Created;
+        payment.Invoice = booking.Invoice;
+        _builder.Payments.Setup(x => x.GetPendingByInvoiceAsync(booking.Invoice.Id)).ReturnsAsync(payment);
+    }
+
+    private void VerifyNoNewTransaction()
+    {
+        _builder.Payments.Verify(x => x.CreateAsync(It.IsAny<Payment>()), Times.Never);
+        _builder.Payments.Verify(x => x.FailPendingByInvoiceAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<DateTime>()), Times.Never);
+        _builder.Bookings.Verify(x => x.ExtendPaymentWindowAsync(It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<DateTime>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3 * 60)]
+    [InlineData(7 * 60)] // link hết hạn 09:08, còn đúng 1 phút
+    public async Task OpenTransaction_ItsLinkIsReturnedWithoutExtending(int secondsLater)
     {
         var booking = Booking();
-        booking.Invoice!.Payments.Add(TestDataFactory.CreatePayment(amount: 60_000m, status: PaymentTxStatus.PENDING,
+        OpenTransaction(booking);
+        _builder.Time.Advance(TimeSpan.FromSeconds(secondsLater));
+
+        var result = await CreateService().RetryPaymentAsync(booking.Id, _customerId);
+
+        var request = Assert.Single(_builder.LinkRequests);
+        Assert.Equal(("TX-OPEN", 60_000m, Created, Created.AddMinutes(8)),
+            (request.TransactionRef, request.Amount, request.CreatedAtUtc, request.ExpiresAtUtc));
+        Assert.Equal(Created.AddMinutes(10), result.ExpiresAt);
+        Assert.Equal(Created.AddMinutes(8), result.PaymentLinkExpiresAt);
+        VerifyNoNewTransaction();
+    }
+
+    [Theory]
+    [InlineData(7 * 60 + 1)] // link còn 59 giây
+    [InlineData(8 * 60)]
+    [InlineData(9 * 60 + 59)]
+    public async Task OpenTransactionWhoseLinkIsOver_IsRefusedInsteadOfCreatingASecondOne(int secondsLater)
+    {
+        // Hạn giữ chỗ 09:15 vẫn còn, nhưng khách có thể đã trả sát giờ và kết quả chưa về
+        var booking = Booking();
+        OpenTransaction(booking);
+        _builder.Time.Advance(TimeSpan.FromSeconds(secondsLater));
+
+        var error = await Assert.ThrowsAsync<AppException>(() => CreateService().RetryPaymentAsync(booking.Id, _customerId));
+
+        error.ShouldBeAppException(400, ErrorCodes.PaymentHoldExpired);
+        Assert.Empty(_builder.LinkRequests);
+        VerifyNoNewTransaction();
+    }
+
+    [Fact]
+    public async Task LocksTheBookingBeforeLookingForAnOpenTransaction()
+    {
+        var booking = Booking();
+        var calls = new List<string>();
+        _builder.Bookings.Setup(x => x.LockAsync(booking.Id)).Callback(() => calls.Add("lock")).Returns(Task.CompletedTask);
+        _builder.Payments.Setup(x => x.GetPendingByInvoiceAsync(booking.Invoice!.Id)).Callback(() => calls.Add("read")).ReturnsAsync((Payment?)null);
+
+        await CreateService().RetryPaymentAsync(booking.Id, _customerId);
+
+        Assert.Equal(["lock", "read"], calls);
+    }
+
+    [Fact]
+    public async Task PreviousTransactionFailed_CreatesANewOneOnTheSameGateway()
+    {
+        var booking = Booking();
+        booking.Invoice!.Payments.Add(TestDataFactory.CreatePayment(amount: 60_000m, status: PaymentTxStatus.FAILED,
             method: PaymentTxMethod.VNPAY));
 
         await CreateService().RetryPaymentAsync(booking.Id, _customerId);
 
-        _builder.Payments.Verify(x => x.FailPendingByInvoiceAsync(booking.Invoice.Id, null, Created), Times.Once);
+        Assert.Null(Assert.Single(_builder.LinkRequests).TransactionRef);
         _builder.Payments.Verify(x => x.CreateAsync(It.Is<Payment>(p =>
             p.InvoiceId == booking.Invoice.Id && p.Method == PaymentTxMethod.VNPAY && p.TransactionRef == "RETRY-1")), Times.Once);
     }

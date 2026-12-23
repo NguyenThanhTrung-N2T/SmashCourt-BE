@@ -78,6 +78,7 @@ public sealed class PaymentLinkExpiryFlowTests(PostgreSqlIntegrationFixture data
         var order = await BookPendingAsync();
         var deadline = DateTime.UtcNow.AddMinutes(4);
         await MoveDeadlinesAsync(order.BookingId, deadline, deadline);
+        await IpnAsync(order.TransactionRef, order.Amount, success: false);
 
         var retry = await RetryAsync(order.Customer, order.BookingId);
 

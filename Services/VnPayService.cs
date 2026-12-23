@@ -54,7 +54,7 @@ namespace SmashCourt_BE.Services
                 throw new ArgumentOutOfRangeException(nameof(request), request.Amount, "Số tiền VNPay phải là số đồng nguyên > 0.");
 
             // vnp_TxnRef do BE sinh: duy nhất, chỉ chữ và số; IPN tìm Payment theo mã này
-            var transactionRef = Guid.NewGuid().ToString("N");
+            var transactionRef = request.TransactionRef ?? Guid.NewGuid().ToString("N");
             var parameters = new Dictionary<string, string>
             {
                 ["vnp_Version"] = Version,
@@ -95,7 +95,10 @@ namespace SmashCourt_BE.Services
                 responseCode == "00",
                 amount,
                 responseCode,
-                rawPayload);
+                rawPayload)
+            {
+                IsCancelledByCustomer = responseCode == "24"
+            };
         }
 
         private bool IsSignatureValid(IQueryCollection query, string responseCode)

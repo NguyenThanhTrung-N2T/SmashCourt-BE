@@ -108,6 +108,17 @@ namespace SmashCourt_BE.Repositories
                     .SetProperty(p => p.UpdatedAt, nowUtc)) == 1;
         }
 
+        public async Task<Payment?> GetPendingByInvoiceAsync(Guid invoiceId)
+        {
+            return await _context.Payments
+                .AsNoTracking()
+                .Include(p => p.Invoice)
+                .Where(p => p.InvoiceId == invoiceId && p.Status == PaymentTxStatus.PENDING
+                    && p.Invoice.Booking.Status == BookingStatus.PENDING)
+                .OrderByDescending(p => p.CreatedAt)
+                .FirstOrDefaultAsync();
+        }
+
         public async Task<int> FailPendingByInvoiceAsync(Guid invoiceId, Guid? exceptPaymentId, DateTime nowUtc)
         {
             return await _context.Payments

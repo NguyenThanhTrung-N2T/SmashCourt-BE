@@ -97,15 +97,18 @@ public class VnPayServiceTests
     }
 
     [Theory]
-    [InlineData("24")]
-    [InlineData("51")]
-    public void ReadResult_SignedNonZeroCode_IsFailure(string responseCode)
+    [InlineData("24", true)]
+    [InlineData("51", false)]
+    [InlineData("79", false)]
+    [InlineData("15", false)]
+    public void ReadResult_SignedNonZeroCode_IsFailure(string responseCode, bool cancelledByCustomer)
     {
         var result = CreateService().ReadResult(Signed(Values(responseCode)));
 
         Assert.True(result.IsSignatureValid);
         Assert.False(result.IsSuccess);
         Assert.Equal(responseCode, result.ResponseCode);
+        Assert.Equal(cancelledByCustomer, result.IsCancelledByCustomer);
     }
 
     [Fact]

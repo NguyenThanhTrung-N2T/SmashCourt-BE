@@ -368,6 +368,20 @@ public class PaymentResultServiceTests
     }
 
     [Fact]
+    [Trait("Catalog", "BE-IT-21")]
+    public async Task CancelledByTheCustomer_LeavesPaymentAndDeadlineAsTheyWere()
+    {
+        var builder = new PaymentResultServiceTestBuilder();
+        var order = CreateOrder(builder);
+
+        await builder.Build().ApplyAsync(Result(success: false) with { ResponseCode = "24", IsCancelledByCustomer = true });
+
+        VerifyNothingWritten(builder);
+        Assert.Equal(PaymentTxStatus.PENDING, order.Payment.Status);
+        builder.Payments.Verify(x => x.CreateIpnLogAsync(It.Is<PaymentIpnLog>(l => l.PaymentId == order.Payment.Id)), Times.Once);
+    }
+
+    [Fact]
     public async Task Failure_NearTheDeadline_NeverExtends()
     {
         var builder = new PaymentResultServiceTestBuilder();
